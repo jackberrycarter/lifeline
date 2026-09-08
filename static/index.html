@@ -240,6 +240,7 @@
       </select>
       <div class="finder-tabs" style="margin-top:14px">
         <div class="finder-tab active" data-finder="recent">Recent</div>
+        <div class="finder-tab" data-finder="describe">Describe a meal</div>
         <div class="finder-tab" data-finder="search">Search</div>
         <div class="finder-tab" data-finder="scan">Scan barcode</div>
         <div class="finder-tab" data-finder="custom">Custom food</div>
@@ -247,6 +248,18 @@
 
       <div id="finder-recent">
         <div id="recentFoodsList"></div>
+      </div>
+
+      <div id="finder-describe" class="hidden">
+        <p class="sub" style="margin-top:0">Describe what you ate in plain language — the app breaks it into
+          items, estimates realistic portions, and looks up real nutrition data for each one.</p>
+        <div class="row">
+          <div class="field">
+            <input type="text" id="describeMealInput" placeholder="e.g. a bowl of cereal with milk">
+          </div>
+          <div class="field" style="flex:0 0 auto"><button id="describeMealBtn">Parse</button></div>
+        </div>
+        <div id="describeMealResults" style="margin-top:10px"></div>
       </div>
 
       <div id="finder-search" class="hidden">
@@ -423,11 +436,12 @@
 
     <div class="card">
       <div class="row" style="justify-content:space-between; align-items:center">
-        <strong>Fill this week with the local AI</strong>
+        <strong>Fill this week with your workout coach</strong>
         <button id="workoutGenerateBtn" class="secondary">Generate this week</button>
       </div>
       <p class="sub" style="margin:8px 0 0">Only fills empty days — won't touch a day you've already
-        planned or already logged. Uses your age, weight, BMI, equipment and preferred start time (Weight tab).</p>
+        planned or already logged. Looks at your age, weight/BMI trend, conditions, equipment, BP, sleep,
+        and your last 4 weeks of workouts (Weight tab) to decide whether to hold or progress the load.</p>
     </div>
 
     <div class="card" id="workoutCalCard"></div>
@@ -491,12 +505,18 @@
       </div>
       <div class="row" style="align-items:flex-end; margin-top:10px">
         <div class="field" style="flex:1 1 auto">
-          <label for="equipmentInput">Equipment on hand (used by the workout wizard)</label>
+          <label for="equipmentInput">Equipment on hand (used by the workout coach)</label>
           <input type="text" id="equipmentInput" placeholder="e.g. kettlebells, treadmill">
         </div>
         <div class="field" style="flex:0 0 110px">
           <label for="workoutTimeInput">Workout time</label>
           <input type="time" id="workoutTimeInput">
+        </div>
+      </div>
+      <div class="row" style="align-items:flex-end; margin-top:10px">
+        <div class="field" style="flex:1 1 auto">
+          <label for="conditionsInput">Health conditions (used by the workout coach)</label>
+          <input type="text" id="conditionsInput" placeholder="e.g. type 2 diabetes, hypertension">
         </div>
       </div>
     </div>
@@ -1094,14 +1114,14 @@ async function renderWorkoutSuggestion(force){
     document.getElementById('workoutRefreshBtn').addEventListener('click', () => renderWorkoutSuggestion(true));
     card.dataset.built = '1';
   }
-  if(force) document.getElementById('workoutBody').innerHTML = '<div class="empty">Generating with the local AI…</div>';
+  if(force) document.getElementById('workoutBody').innerHTML = '<div class="empty">Your workout coach is reviewing your recent history…</div>';
   try{
     const url = `/api/workout-suggestion?person=${encodeURIComponent(currentPerson)}&client_date=${localDateStr()}${force ? '&force=1' : ''}`;
     const res = await api(url);
     renderWorkoutBody(res);
   } catch(err){
     document.getElementById('workoutBody').innerHTML =
-      `<div class="empty">Could not generate a routine right now (${err.message}). Try Refresh once your Ollama host is reachable, and make sure your age/height are set on the Weight tab.</div>`;
+      `<div class="empty">Could not generate a routine right now (${err.message}). Make sure your age/height/conditions are set on the Weight tab, then try Refresh.</div>`;
     document.getElementById('workoutMeta').textContent = '';
   }
 }
@@ -1137,8 +1157,8 @@ function renderWorkoutBody(res){
   }).join('');
   document.getElementById('workoutBody').innerHTML = rows || '<div class="empty">Nothing generated yet.</div>';
   document.getElementById('workoutMeta').textContent = res.stale
-    ? `Showing the last available routine from ${res.generated_date} — local AI unreachable for a fresh one (is your Ollama host reachable?)`
-    : `Week of ${res.week_start} · generated ${res.generated_date === localDateStr() ? 'today' : res.generated_date}. Uses your age, weight, BMI, equipment and preferred start time (Weight tab) and last 14 days of logged exercise. See the Workout tab to schedule this onto your calendar.`;
+    ? `Showing the last available routine from ${res.generated_date} — couldn't reach the workout coach for a fresh one`
+    : `Week of ${res.week_start} · generated ${res.generated_date === localDateStr() ? 'today' : res.generated_date}. Your coach looks at your age, weight/BMI trend, conditions, equipment, BP, sleep, and your last 4 weeks of workouts to progress or hold the load. See the Workout tab to schedule this onto your calendar.`;
   document.getElementById('workoutBody').querySelectorAll('[data-log-activity]').forEach(btn => {
     btn.addEventListener('click', async () => {
       const activity = btn.dataset.logActivity;
@@ -1408,7 +1428,7 @@ document.querySelectorAll('#finderCard .finder-tab').forEach(ft => {
   ft.addEventListener('click', () => {
     document.querySelectorAll('#finderCard .finder-tab').forEach(t => t.classList.remove('active'));
     ft.classList.add('active');
-    ['recent','search','scan','custom'].forEach(f => {
+    ['recent','describe','search','scan','custom'].forEach(f => {
       document.getElementById('finder-'+f).classList.toggle('hidden', f !== ft.dataset.finder);
     });
     if(ft.dataset.finder !== 'scan') stopScan();
@@ -1447,6 +1467,43 @@ async function doFoodSearch(){
     div.addEventListener('click', () => pickFood(f));
     host.appendChild(div);
   });
+}
+
+// ---- describe a meal (local AI parses text -> real USDA lookups) ----
+document.getElementById('describeMealBtn').addEventListener('click', doParseMealText);
+document.getElementById('describeMealInput').addEventListener('keydown', e => { if(e.key==='Enter') doParseMealText(); });
+
+async function doParseMealText(){
+  const text = document.getElementById('describeMealInput').value.trim();
+  if(!text) return;
+  const host = document.getElementById('describeMealResults');
+  host.innerHTML = '<div class="macro">Parsing with local AI…</div>';
+  let res;
+  try{
+    res = await api('/api/parse-meal-text', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({text, person: currentPerson})});
+  }catch(err){
+    host.innerHTML = '<div class="empty">Local AI unreachable (is your Ollama host reachable?)</div>';
+    return;
+  }
+  host.innerHTML = '';
+  (res.items||[]).forEach(f => {
+    const div = document.createElement('div');
+    div.className = 'food-result';
+    div.innerHTML = `<div><div>${f.name}${f.brand?' <span class="meta">('+f.brand+')</span>':''}</div>
+      <div class="meta">${f.portion_note} — ${Math.round(f.calories)} kcal, P${f.protein.toFixed(0)} C${f.carbs.toFixed(0)} F${f.fat.toFixed(0)}</div></div>`;
+    div.addEventListener('click', () => pickFood(f));
+    host.appendChild(div);
+  });
+  (res.unresolved||[]).forEach(name => {
+    const div = document.createElement('div');
+    div.className = 'empty';
+    div.textContent = `Couldn't find nutrition data for "${name}" — try Search instead`;
+    host.appendChild(div);
+  });
+  if((res.items||[]).length === 0 && (res.unresolved||[]).length === 0){
+    host.innerHTML = '<div class="empty">Couldn\'t parse that — try rephrasing</div>';
+  }
 }
 
 // ---- barcode scan ----
@@ -2926,6 +2983,7 @@ function syncHeightInput(){
   document.getElementById('ageInput').value = (currentGoals && currentGoals.age) || '';
   document.getElementById('equipmentInput').value = (currentGoals && currentGoals.equipment) || '';
   document.getElementById('workoutTimeInput').value = (currentGoals && currentGoals.workout_time) || '09:00';
+  document.getElementById('conditionsInput').value = (currentGoals && currentGoals.conditions) || '';
 }
 document.getElementById('heightSaveBtn').addEventListener('click', async () => {
   const ft = parseFloat(document.getElementById('heightFt').value) || 0;
@@ -2935,7 +2993,8 @@ document.getElementById('heightSaveBtn').addEventListener('click', async () => {
   const age = parseInt(document.getElementById('ageInput').value) || 0;
   const equipment = document.getElementById('equipmentInput').value.trim();
   const workout_time = document.getElementById('workoutTimeInput').value || '09:00';
-  const payload = Object.assign({}, currentGoals || {}, {person: currentPerson, height_in: h, age, equipment, workout_time});
+  const conditions = document.getElementById('conditionsInput').value.trim();
+  const payload = Object.assign({}, currentGoals || {}, {person: currentPerson, height_in: h, age, equipment, workout_time, conditions});
   await api('/api/goals', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
   await loadGoals();
   renderBMI();

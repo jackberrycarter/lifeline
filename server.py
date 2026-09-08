@@ -23,6 +23,9 @@ HA_URL = os.environ.get("HA_URL", "").rstrip("/")
 HA_TOKEN = os.environ.get("HA_TOKEN", "")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "").rstrip("/")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "llama3.2:3b")
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
+ANTHROPIC_MODEL = "claude-opus-5"
+ANTHROPIC_BASE_URL = os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/")
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 BARCODE_RE = re.compile(r"^[0-9]{6,14}$")
@@ -224,6 +227,7 @@ def init_db():
     add_column_if_missing("goals", "age", "INTEGER")
     add_column_if_missing("goals", "equipment", "TEXT")
     add_column_if_missing("goals", "workout_time", "TEXT")
+    add_column_if_missing("goals", "conditions", "TEXT")
     conn.commit()
     conn.close()
 
@@ -346,6 +350,56 @@ GET_SHOPPING_TOOL = {
 }
 
 MEAL_PLAN_CHAT_TOOLS = [MEAL_PLAN_TOOL, GET_PLANNED_TOOL, GET_SHOPPING_TOOL]
+
+PARSE_MEAL_TOOL = {
+    "name": "parse_food_items",
+    "description": (
+        "Break a free-text meal description into individual food items, each with "
+        "a realistic household portion. Use plain food names a nutrition database "
+        "would recognize (e.g. 'cheerios cereal', 'whole milk') and common portion "
+        "units (cup, bowl, slice, tbsp, oz, piece, serving). Do NOT include calorie "
+        "or nutrition numbers -- the app looks up real nutrition data separately "
+        "for each item."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "food_name": {"type": "string"},
+                        "quantity": {"type": "number", "description": "e.g. 1, 0.5, 2"},
+                        "unit": {"type": "string", "description": "e.g. cup, bowl, slice, tbsp, oz, piece, serving"},
+                    },
+                    "required": ["food_name", "quantity", "unit"],
+                },
+            },
+        },
+        "required": ["items"],
+    },
+}
+
+# Units the app can convert to grams directly, no lookup or estimate needed.
+DIRECT_UNIT_GRAMS = {
+    "g": 1, "gram": 1, "grams": 1,
+    "oz": 28.3495, "ounce": 28.3495, "ounces": 28.3495,
+    "lb": 453.592, "lbs": 453.592, "pound": 453.592, "pounds": 453.592,
+}
+
+# Loose per-unit sanity ceilings, grams per single count -- a backstop against a
+# bad model estimate (e.g. "450g" for one bowl of cereal), not a real density
+# model. Only applied to the last-resort estimated path below; USDA's own
+# portion weights and the direct-unit conversions above are trusted as-is.
+UNIT_GRAM_CAPS = {
+    "tsp": 10, "teaspoon": 10, "teaspoons": 10,
+    "tbsp": 20, "tablespoon": 20, "tablespoons": 20,
+    "slice": 60, "slices": 60,
+    "piece": 250, "pieces": 250,
+    "cup": 300, "cups": 300, "bowl": 300, "bowls": 300, "glass": 350, "glasses": 350,
+}
+DEFAULT_UNIT_GRAM_CAP = 400
 
 
 def _get_planned_meals_for_range(person, start, end):
@@ -526,46 +580,122 @@ def _current_streak(dates_set, today_str):
     return streak
 
 
-def _build_workout_stats_text(person, goals):
+def _build_coach_profile_text(person, goals):
+    """The 'see the whole person' profile for the workout coach -- not just
+    recent exercise, but weight/BMI trend, BP, sleep, medication adherence,
+    food-logging consistency, and a week-by-week exercise breakdown so a real
+    coach-style call (progress the load, or don't) is actually possible."""
     conn = get_db()
-    weight_row = conn.execute(
-        "SELECT lb FROM weight_entries WHERE person=? ORDER BY date DESC LIMIT 1", (person,)
-    ).fetchone()
-    start = (datetime.date.today() - datetime.timedelta(days=13)).isoformat()
+    today = datetime.date.today()
+    window_start = (today - datetime.timedelta(days=27)).isoformat()
+
+    weight_rows = conn.execute(
+        "SELECT date, lb FROM weight_entries WHERE person=? AND date>=? ORDER BY date",
+        (person, window_start),
+    ).fetchall()
     exercise_rows = conn.execute(
         "SELECT date, activity, duration_min FROM exercise_entries WHERE person=? AND date>=? ORDER BY date",
-        (person, start),
+        (person, window_start),
     ).fetchall()
+    bp_rows = conn.execute(
+        "SELECT date, systolic, diastolic FROM bp_readings WHERE person=? AND date>=? ORDER BY date",
+        (person, window_start),
+    ).fetchall()
+    sleep_rows = conn.execute(
+        "SELECT duration_hours FROM sleep_entries WHERE person=? AND date>=?", (person, window_start),
+    ).fetchall()
+    diary_rows = conn.execute(
+        "SELECT date, calories, protein, sodium FROM diary_entries WHERE person=? AND date>=?",
+        (person, window_start),
+    ).fetchall()
+    med_count = conn.execute("SELECT COUNT(*) c FROM medications WHERE person=?", (person,)).fetchone()["c"]
+    med_days = len({r["date"] for r in conn.execute(
+        "SELECT date FROM medication_log WHERE person=? AND date>=?", (person, window_start)).fetchall()})
     conn.close()
 
     lines = []
     age = goals.get("age") or 0
     lines.append(f"Age: {age:.0f}" if age else "Age: not given")
-    latest_weight = weight_row["lb"] if weight_row else None
-    if latest_weight is not None:
-        lines.append(f"Latest weight: {latest_weight:.1f} lb")
-    height_in = goals.get("height_in") or 0
-    if height_in and latest_weight is not None:
-        bmi = 703 * latest_weight / (height_in * height_in)
-        lines.append(f"Current BMI: {bmi:.1f}")
+
+    if weight_rows:
+        latest_weight = weight_rows[-1]["lb"]
+        change_note = ""
+        if len(weight_rows) > 1:
+            delta = weight_rows[-1]["lb"] - weight_rows[0]["lb"]
+            change_note = f" ({delta:+.1f} lb over the last {len(weight_rows)} logged entries, ~4 weeks)"
+        lines.append(f"Latest weight: {latest_weight:.1f} lb{change_note}")
+        height_in = goals.get("height_in") or 0
+        if height_in:
+            bmi_now = 703 * latest_weight / (height_in * height_in)
+            bmi_note = ""
+            if len(weight_rows) > 1:
+                bmi_then = 703 * weight_rows[0]["lb"] / (height_in * height_in)
+                bmi_note = f" (was {bmi_then:.1f} ~4 weeks ago)"
+            lines.append(f"Current BMI: {bmi_now:.1f}{bmi_note}")
+    else:
+        lines.append("No weight logged in the last 4 weeks")
+
+    conditions = (goals.get("conditions") or "").strip()
+    lines.append(f"Health conditions: {conditions}" if conditions else "Health conditions: none on file")
     equipment = (goals.get("equipment") or "").strip()
     lines.append(f"Equipment available at home: {equipment}" if equipment
                  else "Equipment available at home: not specified, assume bodyweight-only")
     lines.append(f"Preferred daily workout start time: {_workout_start_time(goals)}")
 
+    if bp_rows:
+        latest = bp_rows[-1]
+        lines.append(
+            f"Latest blood pressure: {latest['systolic']}/{latest['diastolic']} "
+            f"({_classify_bp(latest['systolic'], latest['diastolic'])}), "
+            f"{len(bp_rows)} reading(s) logged in the last 4 weeks"
+        )
+    else:
+        lines.append("No blood pressure readings in the last 4 weeks")
+
+    if sleep_rows:
+        avg_sleep = sum(r["duration_hours"] for r in sleep_rows) / len(sleep_rows)
+        lines.append(f"Average sleep: {avg_sleep:.1f} hours/night across {len(sleep_rows)} night(s) logged")
+
+    if med_count:
+        lines.append(f"Medications on file: {med_count}, doses logged on {med_days}/28 days")
+
+    logged_days = len({r["date"] for r in diary_rows})
+    if logged_days:
+        by_day = {}
+        for r in diary_rows:
+            d = by_day.setdefault(r["date"], {"calories": 0, "protein": 0, "sodium": 0})
+            for k in ("calories", "protein", "sodium"):
+                d[k] += r[k] or 0
+        avg_cal = sum(d["calories"] for d in by_day.values()) / logged_days
+        avg_pro = sum(d["protein"] for d in by_day.values()) / logged_days
+        goal_note = f" (goal {goals['calories']:.0f})" if goals.get("calories") else ""
+        lines.append(
+            f"Food logging: {logged_days}/28 days logged, avg {avg_cal:.0f} kcal{goal_note}, "
+            f"avg {avg_pro:.0f}g protein"
+        )
+    else:
+        lines.append("Food logging: nothing logged in the last 4 weeks")
+
     if exercise_rows:
-        active_days = len({r["date"] for r in exercise_rows})
-        by_activity = {}
+        weeks = {}
         for r in exercise_rows:
-            a = by_activity.setdefault(r["activity"], {"count": 0, "total_min": 0})
+            week_start = (datetime.date.fromisoformat(r["date"])
+                          - datetime.timedelta(days=datetime.date.fromisoformat(r["date"]).weekday()))
+            w = weeks.setdefault(week_start.isoformat(), {})
+            a = w.setdefault(r["activity"], {"count": 0, "total_min": 0})
             a["count"] += 1
             a["total_min"] += r["duration_min"] or 0
-        activity_desc = "; ".join(
-            f"{name} x{a['count']}, avg {a['total_min']/a['count']:.0f} min" for name, a in by_activity.items()
-        )
-        lines.append(f"Last 14 days: active on {active_days}/14 days -- {activity_desc}")
+        week_lines = []
+        for week_start in sorted(weeks):
+            acts = weeks[week_start]
+            desc = "; ".join(f"{name} x{a['count']}, avg {a['total_min']/a['count']:.0f} min"
+                              for name, a in acts.items())
+            week_lines.append(f"  Week of {week_start}: {desc}")
+        lines.append("Exercise history, oldest to most recent week (use this to judge whether to "
+                      "hold, increase, or ease the load -- this is the whole point of asking):")
+        lines.extend(week_lines)
     else:
-        lines.append("Last 14 days: no exercise logged -- treat as currently sedentary/starting fresh")
+        lines.append("Exercise history: nothing logged in the last 4 weeks -- treat as sedentary/starting fresh")
     return "\n".join(lines)
 
 
@@ -589,33 +719,58 @@ def _schedule_day_segments(segments, start_time):
     return out
 
 
-def _ollama_generate_workout_plan(stats_text, timeout=75):
+def _claude_generate_workout_plan(stats_text, timeout=90):
     prompt = (
-        "You are a knowledgeable fitness coach building a SAFE weekly workout schedule "
-        "based ONLY on the real data below -- never invent numbers not present here, and "
-        "never give medical diagnoses, medical clearance, or treatment advice. Do not state "
-        "or estimate calories burned -- the app computes that separately once a workout is "
-        "actually logged. Match intensity to the person's actual recent activity level (don't "
-        "prescribe a daily intense routine for someone who has been sedentary), favor their "
-        "available equipment when it fits the exercise, use lower-impact options and suggest "
-        "starting gradually if age or BMI indicate elevated risk, and include at least 1-2 full "
-        "rest days across the week. For each active day, break the session into short segments "
-        "in order -- a brief warm-up/stretch, the main activity, and a brief cooldown -- so the "
-        "person can follow it like a schedule starting at their preferred time. Do not include "
-        "clock times yourself, only each segment's duration -- the app computes the actual "
-        "schedule from the start time and these durations.\n\n"
+        "You are an experienced personal trainer and health coach, building this "
+        "person's workout schedule for the coming week. You're given their whole "
+        "recent picture below -- weight/BMI trend, blood pressure, sleep, "
+        "medication adherence, food-logging consistency, and a week-by-week "
+        "exercise history -- specifically so you can make a real coaching "
+        "judgment call, not just repeat last week's plan. Use ONLY the numbers "
+        "given below -- never invent numbers not present here, and never give "
+        "medical diagnoses, medical clearance, or treatment advice. Do not state "
+        "or estimate calories burned -- the app computes that separately once a "
+        "workout is actually logged.\n\n"
+        "How to actually coach this, not just template it:\n"
+        "- If the exercise history shows the same activity/duration held steady "
+        "for 1-2+ weeks with no missed sessions, progress it -- a modest step up "
+        "in duration (e.g. +5 min) or a slightly harder variant, not a huge jump.\n"
+        "- If sessions were missed, duration dropped, or this is the first week "
+        "with real data, hold steady or ease back rather than pushing harder.\n"
+        "- Weigh their listed health conditions, BP trend, sleep, and BMI trend "
+        "together, not just exercise history in isolation -- e.g. rising BP or "
+        "poor sleep is a reason to keep intensity conservative even if exercise "
+        "history alone would suggest progressing.\n"
+        "- Favor their available equipment when it fits the exercise, use "
+        "lower-impact options and gradual starts if age/BMI/conditions indicate "
+        "elevated risk, and include at least 1-2 full rest days across the week.\n"
+        "- For each active day, break the session into short segments in order "
+        "-- a brief warm-up/stretch, the main activity, a brief cooldown -- so "
+        "it reads like a schedule starting at their preferred time. Give only "
+        "each segment's duration, never a clock time -- the app computes the "
+        "actual schedule from the start time and these durations.\n\n"
         f"Data:\n{stats_text}\n\n"
         "Respond in exactly this format and nothing else: each of the 7 days (Monday through "
         "Sunday, in order) as its own line-starting heading, followed by either the single word "
         "'Rest' on its own line, or 2-4 lines of '<segment name> - <duration minutes>':\n"
         + "\n".join(f"{d}\n<segments or Rest>" for d in WORKOUT_DAYS)
     )
-    url = f"{OLLAMA_URL}/api/generate"
-    body = json.dumps({"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "think": False}).encode()
-    req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
+    url = f"{ANTHROPIC_BASE_URL}/v1/messages"
+    body = json.dumps({
+        "model": ANTHROPIC_MODEL, "max_tokens": 1500,
+        "messages": [{"role": "user", "content": prompt}],
+    }).encode()
+    req = urllib.request.Request(
+        url, data=body, method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "x-api-key": ANTHROPIC_API_KEY,
+            "anthropic-version": "2023-06-01",
+        },
+    )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read())
-    text = data.get("response", "")
+    text = "\n".join(b["text"] for b in data.get("content", []) if b.get("type") == "text")
 
     # Split on day-name headings to get each day's raw block of lines.
     positions = []
@@ -768,6 +923,69 @@ def _ollama_generate_recipe(dish, timeout=25):
     return ingredients, instructions
 
 
+def _ollama_parse_meal_text(text, timeout=30):
+    """Breaks free text like 'a bowl of cereal with milk' into individual food
+    items + household portions. Same non-negotiable rule as everywhere else in
+    this app: the model never sees or returns a nutrition number -- it only
+    names items and portions, which get resolved to real USDA/OFF data below."""
+    system = (
+        "Break the user's meal description into individual food items, each with "
+        "a realistic household portion (quantity + unit). Always call "
+        "parse_food_items with the result."
+    )
+    messages = [{"role": "user", "content": [{"type": "text", "text": text}]}]
+    result = _ollama_chat(messages, system=system, tools=[PARSE_MEAL_TOOL], timeout=timeout)
+    for block in result.get("content", []):
+        if block.get("type") == "tool_use" and block.get("name") == "parse_food_items":
+            return block.get("input", {}).get("items", []) or []
+    return []
+
+
+def _usda_food_detail(fdc_id, timeout=6):
+    if not fdc_id:
+        return None
+    try:
+        url = f"https://api.nal.usda.gov/fdc/v1/food/{fdc_id}?api_key={USDA_API_KEY}"
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return json.loads(resp.read())
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+        return None
+
+
+def _resolve_portion_grams(fdc_id, food_name, unit, quantity):
+    """Converts a parsed quantity+unit into grams, most-accurate source first:
+    a direct unit (oz/g/lb) needs no lookup; a household measure (cup, bowl,
+    slice...) is matched against USDA's own per-food portion weights when that
+    food has them; only when neither applies does the local model estimate a
+    gram weight -- flagged 'estimated' so the UI can be upfront about it, same
+    fail-soft-with-a-note convention as the rest of this app."""
+    unit_key = (unit or "").strip().lower()
+    if unit_key in DIRECT_UNIT_GRAMS:
+        return quantity * DIRECT_UNIT_GRAMS[unit_key], "exact"
+
+    detail = _usda_food_detail(fdc_id)
+    if detail:
+        for p in detail.get("foodPortions", []) or []:
+            desc = f"{p.get('modifier','')} {(p.get('measureUnit') or {}).get('name','')}".strip().lower()
+            if unit_key and p.get("gramWeight") and (unit_key in desc or desc in unit_key):
+                return quantity * p["gramWeight"], "usda_portion"
+
+    try:
+        lines = _ollama_generate_lines(
+            f"How many grams is {quantity} {unit} of {food_name}? "
+            "Reply with ONLY the number of grams, nothing else."
+        )
+        for line in lines:
+            m = re.search(r"[\d.]+", line)
+            if m:
+                grams = float(m.group())  # prompt already asked for the total, not per-unit
+                cap = quantity * UNIT_GRAM_CAPS.get(unit_key, DEFAULT_UNIT_GRAM_CAP)
+                return min(grams, cap), "estimated"
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError):
+        pass
+    return quantity * 100, "estimated"
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -898,6 +1116,8 @@ class Handler(BaseHTTPRequestHandler):
             self.h_post_wizard_ai_ideas(body)
         elif path == "/api/plan/chat":
             self.h_post_plan_chat(body)
+        elif path == "/api/parse-meal-text":
+            self.h_post_parse_meal_text(body)
         elif path == "/api/bp":
             self.h_post_bp(body)
         elif path == "/api/medications":
@@ -998,7 +1218,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- goals ----------
     GOAL_COLS = (["calories", "protein", "carbs", "fat", "sodium", "water_oz", "height_in", "age"]
                  + EXTRA_NUTRIENTS + [f"{m}_cal" for m in MEALS])
-    GOAL_TEXT_COLS = ["equipment", "workout_time"]
+    GOAL_TEXT_COLS = ["equipment", "workout_time", "conditions"]
 
     def h_get_goals(self, qs):
         person = safe_name((qs.get("person") or [""])[0])
@@ -1688,19 +1908,21 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"ok": True})
 
     def h_post_planned_exercise_generate_week(self, body):
-        """Fills the empty days of the given week with an AI-suggested routine,
-        same local model/prompt as the Home checkup card, but written as real
-        planned_exercises rows on real dates instead of an ephemeral summary.
-        Never touches a day that already has something planned or already
-        logged -- generating twice, or generating after manually adding a day,
-        must not duplicate or overwrite what's already decided."""
+        """Fills the empty days of the given week with a real coaching pass --
+        Claude, given this person's whole recent picture (weight/BMI trend, BP,
+        sleep, medication adherence, food-logging consistency, week-by-week
+        exercise history), written as real planned_exercises rows on real dates
+        instead of an ephemeral summary. Never touches a day that already has
+        something planned or already logged -- generating twice, or generating
+        after manually adding a day, must not duplicate or overwrite what's
+        already decided."""
         person = safe_name(body.get("person", ""))
         start = body.get("start", "")
         end = body.get("end", "")
         if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", start) or not re.match(r"^\d{4}-\d{2}-\d{2}$", end):
             return self._error("invalid payload")
-        if not OLLAMA_URL:
-            return self._error("local AI isn't configured on this server", 501)
+        if not ANTHROPIC_API_KEY:
+            return self._error("the workout coach isn't configured on this server", 501)
 
         conn = get_db()
         planned_dates = {r["date"] for r in conn.execute(
@@ -1717,11 +1939,13 @@ class Handler(BaseHTTPRequestHandler):
         goals = dict(goals_row) if goals_row else {}
         conn.close()
 
-        stats_text = _build_workout_stats_text(person, goals)
+        stats_text = _build_coach_profile_text(person, goals)
         try:
-            suggested = _ollama_generate_workout_plan(stats_text)
+            suggested = _claude_generate_workout_plan(stats_text)
+        except urllib.error.HTTPError as e:
+            return self._error(f"workout coach API error: {e.read().decode()[:300]}", 502)
         except (urllib.error.URLError, TimeoutError) as e:
-            return self._error(f"could not reach local AI: {e}", 502)
+            return self._error(f"could not reach the workout coach: {e}", 502)
 
         start_time = _workout_start_time(goals)
         week_dates = [(datetime.date.fromisoformat(start) + datetime.timedelta(days=i)).isoformat() for i in range(7)]
@@ -2008,12 +2232,12 @@ class Handler(BaseHTTPRequestHandler):
             cached_response()
             return
 
-        if not OLLAMA_URL:
+        if not ANTHROPIC_API_KEY:
             conn.close()
             if cached:
                 cached_response(stale=True)
             else:
-                self._error("local AI isn't configured on this server", 501)
+                self._error("the workout coach isn't configured on this server", 501)
             return
 
         goals_row = conn.execute(
@@ -2021,15 +2245,21 @@ class Handler(BaseHTTPRequestHandler):
         ).fetchone()
         goals = dict(goals_row) if goals_row else {}
         conn.close()
-        stats_text = _build_workout_stats_text(person, goals)
+        stats_text = _build_coach_profile_text(person, goals)
 
         try:
-            raw_days = _ollama_generate_workout_plan(stats_text)
+            raw_days = _claude_generate_workout_plan(stats_text)
+        except urllib.error.HTTPError as e:
+            if cached:
+                cached_response(stale=True)
+            else:
+                self._error(f"workout coach API error: {e.read().decode()[:300]}", 502)
+            return
         except (urllib.error.URLError, TimeoutError) as e:
             if cached:
                 cached_response(stale=True)
             else:
-                self._error(f"could not reach local AI: {e}", 502)
+                self._error(f"could not reach the workout coach: {e}", 502)
             return
 
         start_time = _workout_start_time(goals)
@@ -2135,6 +2365,65 @@ class Handler(BaseHTTPRequestHandler):
 
         self._json({"custom": custom, "usda": _usda_search(query)})
 
+    def h_post_parse_meal_text(self, body):
+        person = safe_name(body.get("person", ""))
+        text = (body.get("text") or "").strip()
+        if not text:
+            return self._error("enter a description")
+
+        # If the whole phrase already matches one of the person's own saved foods
+        # (their real recipe, already accurate), use that directly instead of
+        # decomposing it into raw USDA ingredients -- e.g. "tuna fish sandwich on
+        # wheat bread" shouldn't get split apart when "Tuna Fish Sandwich on Wheat"
+        # is already sitting in custom_foods with the right numbers.
+        if person:
+            conn = get_db()
+            custom_match = conn.execute(
+                "SELECT id, name, brand, serving_qty, serving_unit, calories, protein, "
+                f"carbs, fat, {', '.join(NUTRIENT_COLS)} FROM custom_foods "
+                "WHERE person=? AND (? LIKE '%'||name||'%' OR name LIKE '%'||?||'%') "
+                "ORDER BY length(name) DESC LIMIT 1",
+                (person, text, text),
+            ).fetchone()
+            conn.close()
+            if custom_match:
+                food = dict(custom_match)
+                food["source"] = "custom"
+                food["portion_note"] = "your saved food"
+                return self._json({"items": [food], "unresolved": []})
+
+        if not OLLAMA_URL:
+            return self._error("local AI not configured", 503)
+
+        try:
+            parsed_items = _ollama_parse_meal_text(text)
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+            return self._error("local AI unreachable -- is your Ollama host reachable?", 502)
+
+        resolved, unresolved = [], []
+        for item in parsed_items[:8]:
+            food_name = (item.get("food_name") or "").strip()
+            if not food_name:
+                continue
+            quantity = num(item.get("quantity"), 1) or 1
+            unit = (item.get("unit") or "serving").strip() or "serving"
+            matches = _usda_search(food_name, page_size=1)
+            if not matches:
+                unresolved.append(food_name)
+                continue
+            food = matches[0]
+            grams, basis = _resolve_portion_grams(food.get("source_ref"), food_name, unit, quantity)
+            scale = grams / 100.0
+            for k in ["calories", "protein", "carbs", "fat"] + NUTRIENT_COLS:
+                food[k] = food.get(k, 0) * scale
+            food["serving_qty"] = round(grams, 1)
+            food["serving_unit"] = "g"
+            food["portion_note"] = f"{quantity:g} {unit} ≈ {grams:.0f}g" + (
+                " (estimated)" if basis == "estimated" else ""
+            )
+            resolved.append(food)
+        self._json({"items": resolved, "unresolved": unresolved})
+
     def h_barcode(self, barcode):
         if not BARCODE_RE.match(barcode):
             return self._error("invalid barcode")
@@ -2173,8 +2462,12 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def _nutrient(food_nutrients, names):
+    # USDA reports "Energy" twice per food -- once in kJ, once in KCAL -- and
+    # matching by name alone can grab whichever one happens to sort first,
+    # silently overreporting calories ~4.18x. No other tracked nutrient is
+    # ever reported in kJ, so this filter is safe generically, not just for energy.
     for n in food_nutrients:
-        if n.get("nutrientName") in names:
+        if n.get("nutrientName") in names and n.get("unitName", "").lower() != "kj":
             return n.get("value", 0)
     return 0
 
