@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Weight + meal tracker: static file server + JSON API, stdlib only (sqlite3 + ssl)."""
+import base64
+import binascii
 import datetime
 import json
 import os
@@ -16,6 +18,8 @@ DATA_DIR = os.environ.get("DATA_DIR", "/data")
 STATIC_DIR = os.environ.get("STATIC_DIR", "/static")
 PORT = int(os.environ.get("PORT", "8420"))
 DB_PATH = os.path.join(DATA_DIR, "tracker.db")
+PHOTOS_DIR = os.path.join(DATA_DIR, "photos")
+MAX_PHOTO_BYTES = 8 * 1024 * 1024
 TLS_CERT = os.environ.get("TLS_CERT", "/tls/cert.pem")
 TLS_KEY = os.environ.get("TLS_KEY", "/tls/key.pem")
 USDA_API_KEY = os.environ.get("USDA_API_KEY", "DEMO_KEY")
@@ -228,8 +232,10 @@ def init_db():
     add_column_if_missing("goals", "equipment", "TEXT")
     add_column_if_missing("goals", "workout_time", "TEXT")
     add_column_if_missing("goals", "conditions", "TEXT")
+    add_column_if_missing("weight_entries", "photo_filename", "TEXT")
     conn.commit()
     conn.close()
+    os.makedirs(PHOTOS_DIR, exist_ok=True)
 
 
 def safe_name(name):
@@ -871,9 +877,9 @@ def _ollama_chat(messages, system=None, tools=None, timeout=90):
 
 
 def _ollama_generate_lines(prompt, timeout=20):
-    """Local LLM via Ollama (see OLLAMA_URL), reached over the network.
-    Used ONLY for creative dish-name ideas -- every nutrition number shown
-    still comes from USDA/OFF, never from the model, since a small local
+    """Local LLM host (see OLLAMA_URL), typically a GPU box on the LAN.
+    Used ONLY for creative dish-name ideas -- every nutrition number shown to
+    the user still comes from USDA/OFF, never from the model, since a small local
     model has no business inventing calorie counts for a health tracker."""
     url = f"{OLLAMA_URL}/api/generate"
     body = json.dumps({"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "think": False}).encode()
@@ -1035,6 +1041,8 @@ class Handler(BaseHTTPRequestHandler):
             self.h_get_people()
         elif path == "/api/weight":
             self.h_get_weight(qs)
+        elif path == "/api/weight-photo":
+            self.h_get_weight_photo(qs)
         elif path == "/api/goals":
             self.h_get_goals(qs)
         elif path == "/api/custom-foods":
@@ -1090,6 +1098,8 @@ class Handler(BaseHTTPRequestHandler):
             self.h_post_person(body)
         elif path == "/api/weight":
             self.h_post_weight(body)
+        elif path == "/api/weight-photo":
+            self.h_post_weight_photo(body)
         elif path == "/api/goals":
             self.h_post_goals(body)
         elif path == "/api/custom-foods":
@@ -1137,6 +1147,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/weight":
             self.h_delete_weight(qs)
+        elif path == "/api/weight-photo":
+            self.h_delete_weight_photo(qs)
         elif path == "/api/custom-foods":
             self.h_delete_custom_food(qs)
         elif path == "/api/diary":
@@ -1183,10 +1195,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._error("invalid person")
         conn = get_db()
         rows = conn.execute(
-            "SELECT date, lb FROM weight_entries WHERE person=? ORDER BY date", (person,)
+            "SELECT date, lb, photo_filename FROM weight_entries WHERE person=? ORDER BY date", (person,)
         ).fetchall()
         conn.close()
-        self._json([{"date": r["date"], "lb": r["lb"]} for r in rows])
+        self._json([{"date": r["date"], "lb": r["lb"], "has_photo": bool(r["photo_filename"])} for r in rows])
 
     def h_post_weight(self, body):
         person = safe_name(body.get("person", ""))
@@ -1210,9 +1222,78 @@ class Handler(BaseHTTPRequestHandler):
         if not person or not date:
             return self._error("invalid params")
         conn = get_db()
+        row = conn.execute(
+            "SELECT photo_filename FROM weight_entries WHERE person=? AND date=?", (person, date)
+        ).fetchone()
         conn.execute("DELETE FROM weight_entries WHERE person=? AND date=?", (person, date))
         conn.commit()
         conn.close()
+        if row and row["photo_filename"]:
+            try:
+                os.remove(os.path.join(PHOTOS_DIR, row["photo_filename"]))
+            except OSError:
+                pass
+        self._json({"ok": True})
+
+    # ---------- weight photo ----------
+    # Stored as a plain file (not a DB blob) under PHOTOS_DIR, named
+    # deterministically from person+date so there's never more than one photo
+    # per entry and re-upload just overwrites. photo_filename on the row is
+    # still needed so h_get_weight can report has_photo without touching disk.
+    def h_post_weight_photo(self, body):
+        person = safe_name(body.get("person", ""))
+        date = body.get("date", "")
+        image_b64 = body.get("image_base64", "")
+        if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", date) or not image_b64:
+            return self._error("invalid payload")
+        try:
+            raw = base64.b64decode(image_b64, validate=True)
+        except (binascii.Error, ValueError):
+            return self._error("invalid image data")
+        if not raw or len(raw) > MAX_PHOTO_BYTES:
+            return self._error("image too large")
+        conn = get_db()
+        exists = conn.execute(
+            "SELECT 1 FROM weight_entries WHERE person=? AND date=?", (person, date)
+        ).fetchone()
+        if not exists:
+            conn.close()
+            return self._error("no weight entry for that date -- log the weight first")
+        filename = f"{person}_{date}.jpg"
+        with open(os.path.join(PHOTOS_DIR, filename), "wb") as f:
+            f.write(raw)
+        conn.execute(
+            "UPDATE weight_entries SET photo_filename=? WHERE person=? AND date=?",
+            (filename, person, date),
+        )
+        conn.commit()
+        conn.close()
+        self._json({"ok": True})
+
+    def h_get_weight_photo(self, qs):
+        person = safe_name((qs.get("person") or [""])[0])
+        date = (qs.get("date") or [""])[0]
+        if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
+            self.send_response(404)
+            self.end_headers()
+            return
+        self._file(os.path.join(PHOTOS_DIR, f"{person}_{date}.jpg"), "image/jpeg")
+
+    def h_delete_weight_photo(self, qs):
+        person = safe_name((qs.get("person") or [""])[0])
+        date = (qs.get("date") or [""])[0]
+        if not person or not date:
+            return self._error("invalid params")
+        conn = get_db()
+        conn.execute(
+            "UPDATE weight_entries SET photo_filename=NULL WHERE person=? AND date=?", (person, date)
+        )
+        conn.commit()
+        conn.close()
+        try:
+            os.remove(os.path.join(PHOTOS_DIR, f"{person}_{date}.jpg"))
+        except OSError:
+            pass
         self._json({"ok": True})
 
     # ---------- goals ----------
@@ -1663,7 +1744,8 @@ class Handler(BaseHTTPRequestHandler):
 
         # Use the client's local date, not the server's -- a container's clock is
         # typically UTC, which would silently point "today" at tomorrow every evening
-        # in any timezone west of UTC, same bug already fixed client-side (see localDateStr()).
+        # in a west-of-UTC timezone, same bug already fixed client-side for the rest
+        # of this app (see localDateStr()).
         today = body.get("client_date") or "an unspecified date"
         system = (
             f"You are a friendly, knowledgeable meal-planning assistant inside {person}'s "

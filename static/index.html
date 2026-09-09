@@ -71,6 +71,19 @@
     border-radius:8px; font-size:0.9rem; opacity:0; pointer-events:none; transition:opacity .2s; z-index:50;
   }
   .toast.show{opacity:1}
+  .wphoto-thumb{width:36px; height:36px; border-radius:6px; object-fit:cover; cursor:pointer; border:1px solid var(--border); display:block}
+  .wphoto-add{background:none; border:1px dashed var(--border); color:var(--muted); border-radius:6px; width:36px; height:36px; font-size:1rem; cursor:pointer}
+  .lightbox{
+    position:fixed; inset:0; background:rgba(0,0,0,.85); display:flex; align-items:center;
+    justify-content:center; z-index:100; padding:24px;
+  }
+  .lightbox.hidden{display:none}
+  .lightbox img{max-width:100%; max-height:85vh; border-radius:10px}
+  .lightbox .lb-close{
+    position:absolute; top:18px; right:22px; background:var(--panel2); color:var(--text);
+    border:1px solid var(--border); border-radius:8px; padding:8px 14px; cursor:pointer;
+  }
+  .lightbox .lb-actions{position:absolute; bottom:24px; left:50%; transform:translateX(-50%); display:flex; gap:10px}
   .person-row{display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:18px}
   #newPersonWrap{display:none; gap:8px; align-items:center}
   .meal-section{margin-bottom:14px}
@@ -483,6 +496,10 @@
           <label for="wUnit">Unit</label>
           <select id="wUnit"><option value="lb">lb</option><option value="kg">kg</option></select>
         </div>
+        <div class="field" style="flex:0 0 auto">
+          <label for="wPhotoInput">Photo (optional)</label>
+          <input type="file" id="wPhotoInput" accept="image/*" capture="environment">
+        </div>
         <div class="field" style="flex:0 0 auto"><button id="wAdd">Add entry</button></div>
       </div>
     </div>
@@ -521,12 +538,15 @@
       </div>
     </div>
     <div class="card">
-      <div class="tabs">
-        <div class="tab active" data-wrange="week">Weekly</div>
-        <div class="tab" data-wrange="month">Monthly</div>
-        <div class="tab" data-wrange="year">Yearly</div>
+      <div class="row" style="justify-content:space-between; align-items:center">
+        <div class="tabs" style="margin-bottom:0">
+          <div class="tab active" data-wrange="week">Weekly</div>
+          <div class="tab" data-wrange="month">Monthly</div>
+          <div class="tab" data-wrange="year">Yearly</div>
+        </div>
+        <button id="shareProgressBtn" class="secondary">Share progress</button>
       </div>
-      <div class="stats" id="wStats"></div>
+      <div class="stats" id="wStats" style="margin-top:16px"></div>
       <div id="wChartHost"></div>
     </div>
     <div class="card">
@@ -540,10 +560,20 @@
         <strong>Log</strong>
       </div>
       <div class="log-scroll">
-        <table><thead><tr><th>Date</th><th>Weight</th><th></th></tr></thead><tbody id="wLogBody"></tbody></table>
+        <table><thead><tr><th>Date</th><th>Weight</th><th>Photo</th><th></th></tr></thead><tbody id="wLogBody"></tbody></table>
       </div>
     </div>
   </div>
+
+  <div class="lightbox hidden" id="photoLightbox">
+    <button class="lb-close" id="lbClose">Close</button>
+    <img id="lbImg" alt="Progress photo">
+    <div class="lb-actions">
+      <button class="secondary" id="lbShareBtn">Share this photo</button>
+      <button class="danger" id="lbRemoveBtn">Remove photo</button>
+    </div>
+  </div>
+  <input type="file" id="wPhotoRowInput" accept="image/*" capture="environment" style="display:none">
 
   <!-- TRENDS VIEW -->
   <div id="view-trends" class="hidden">
@@ -2797,6 +2827,139 @@ document.getElementById('wDate').value = localDateStr();
 
 function toLb(v, unit){ return unit === 'kg' ? v * 2.20462 : v; }
 
+// Downscales/recompresses any picked photo client-side before it ever hits the
+// wire -- phone camera photos run 3-8MB, and this app has no CDN/thumbnailing
+// pipeline, so shrinking here keeps the DB backup and page loads cheap.
+function resizeImageToJpegBase64(file, maxDim, quality){
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let {width: w, height: h} = img;
+      if(w > maxDim || h > maxDim){
+        const scale = maxDim / Math.max(w, h);
+        w = Math.round(w * scale); h = Math.round(h * scale);
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/jpeg', quality || 0.82);
+      resolve(dataUrl.split(',')[1]);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('could not read image')); };
+    img.src = url;
+  });
+}
+
+async function uploadWeightPhoto(date, file){
+  const image_base64 = await resizeImageToJpegBase64(file, 1600, 0.82);
+  await api('/api/weight-photo', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({person: currentPerson, date, image_base64}),
+  });
+}
+
+function weightPhotoUrl(date){
+  return `/api/weight-photo?person=${encodeURIComponent(currentPerson)}&date=${date}`;
+}
+
+function downloadBlob(blob, filename){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+// Shares via the OS share sheet (texts/emails/etc. straight from the phone)
+// when the browser supports sharing files; otherwise falls back to a plain
+// download the user can attach themselves. Never uploads anywhere -- the
+// only network trip is fetching the photo the person already has.
+async function shareImageBlob(blob, filename, title, text){
+  const file = new File([blob], filename, {type: blob.type});
+  if(navigator.canShare && navigator.canShare({files: [file]})){
+    try { await navigator.share({files: [file], title, text}); return; }
+    catch(err) { if(err.name === 'AbortError') return; }
+  }
+  downloadBlob(blob, filename);
+  toast('Saved image -- attach it wherever you want to share it');
+}
+
+async function sharePhoto(date){
+  if(!date) return;
+  const res = await fetch(weightPhotoUrl(date));
+  if(!res.ok){ toast('Could not load that photo'); return; }
+  const blob = await res.blob();
+  await shareImageBlob(blob, `progress-${date}.jpg`, 'Progress photo', `Progress photo from ${date}`);
+}
+
+async function shareProgress(){
+  const points = weightSeries();
+  if(points.length === 0){ toast('Log a weight entry first'); return; }
+  const unit = wUnit.value;
+  const conv = v => unit === 'kg' ? v/2.20462 : v;
+  const first = conv(points[0].y), last = conv(points[points.length-1].y);
+  const change = last - first;
+  const sign = change > 0 ? '+' : '';
+  const rangeLabel = {week:'past week', month:'past month', year:'past year'}[wRange];
+
+  // Re-render the same SVG the page shows, but as its own standalone markup
+  // (not the live #wChartHost node) so serializing it to an <img> doesn't
+  // depend on computed CSS custom properties resolving outside the page.
+  const chartHost = document.createElement('div');
+  drawLineChart(chartHost, points, p => conv(p.y));
+  const svgEl = chartHost.querySelector('svg');
+
+  const W = 1000, H = 720;
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = '#12151a';
+  ctx.font = 'bold 30px -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif';
+  ctx.fillText('Weight progress', 40, 56);
+  ctx.font = '16px -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif';
+  ctx.fillStyle = '#5b6472';
+  ctx.fillText(`${rangeLabel} · ${points.length} entries`, 40, 84);
+
+  ctx.font = 'bold 22px -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif';
+  ctx.fillStyle = '#12151a';
+  ctx.fillText(`${last.toFixed(1)} ${unit}`, 40, 130);
+  ctx.font = '15px -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif';
+  ctx.fillStyle = change <= 0 ? '#1a9e6e' : '#d9534f';
+  ctx.fillText(`${sign}${change.toFixed(1)} ${unit} over the ${rangeLabel}`, 40, 154);
+
+  if(svgEl){
+    svgEl.querySelectorAll('.axis, .gridline, .line, .point').forEach(el => {
+      const styles = {'axis':{fill:'#5b6472',stroke:'#5b6472'},'gridline':{stroke:'#e4e7ec'},
+        'line':{stroke:'#2f7bd9',fill:'none','stroke-width':'3'},'point':{fill:'#2f7bd9',stroke:'#ffffff'}};
+      Object.entries(styles[el.getAttribute('class').split(' ')[0]] || {}).forEach(([k,v]) => el.setAttribute(k, v));
+    });
+    const svgData = new XMLSerializer().serializeToString(svgEl);
+    const svgImg = new Image();
+    const svgUrl = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svgData)));
+    await new Promise((resolve) => {
+      svgImg.onload = () => { ctx.drawImage(svgImg, 20, 190, W-40, (W-40)*(280/860)); resolve(); };
+      svgImg.onerror = resolve;
+      svgImg.src = svgUrl;
+    });
+  }
+
+  ctx.font = '13px -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif';
+  ctx.fillStyle = '#98a2b3';
+  ctx.fillText('Nutrient & Weight Tracker', 40, H-24);
+
+  canvas.toBlob(async (blob) => {
+    await shareImageBlob(blob, `weight-progress-${localDateStr()}.png`, 'My weight progress',
+      `${last.toFixed(1)} ${unit}, ${sign}${change.toFixed(1)} ${unit} over the ${rangeLabel}`);
+  }, 'image/png');
+}
+document.getElementById('shareProgressBtn').addEventListener('click', shareProgress);
+
 async function loadWeight(){
   weightEntries = await api(`/api/weight?person=${encodeURIComponent(currentPerson)}`);
   renderWeightAll();
@@ -2808,10 +2971,46 @@ document.getElementById('wAdd').addEventListener('click', async () => {
   if(!d || isNaN(w) || w <= 0){ toast('Enter a date and a valid weight'); return; }
   const lb = Math.round(toLb(w, wUnit.value) * 10) / 10;
   await api('/api/weight', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({person: currentPerson, date: d, lb})});
+  const photoInput = document.getElementById('wPhotoInput');
+  if(photoInput.files[0]){
+    try { await uploadWeightPhoto(d, photoInput.files[0]); }
+    catch(err) { toast('Weight saved, but the photo failed to upload: ' + err.message); }
+    photoInput.value = '';
+  }
   document.getElementById('wWeight').value = '';
   await loadWeight();
   toast('Saved');
 });
+
+let photoRowTargetDate = null;
+document.getElementById('wPhotoRowInput').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if(!file || !photoRowTargetDate) return;
+  try {
+    await uploadWeightPhoto(photoRowTargetDate, file);
+    await loadWeight();
+    toast('Photo added');
+  } catch(err) { toast('Photo upload failed: ' + err.message); }
+});
+
+const photoLightbox = document.getElementById('photoLightbox');
+let lightboxDate = null;
+function openPhotoLightbox(date){
+  lightboxDate = date;
+  document.getElementById('lbImg').src = weightPhotoUrl(date) + '&t=' + Date.now();
+  photoLightbox.classList.remove('hidden');
+}
+document.getElementById('lbClose').addEventListener('click', () => photoLightbox.classList.add('hidden'));
+photoLightbox.addEventListener('click', (e) => { if(e.target === photoLightbox) photoLightbox.classList.add('hidden'); });
+document.getElementById('lbRemoveBtn').addEventListener('click', async () => {
+  if(!lightboxDate) return;
+  await api(`/api/weight-photo?person=${encodeURIComponent(currentPerson)}&date=${lightboxDate}`, {method:'DELETE'});
+  photoLightbox.classList.add('hidden');
+  await loadWeight();
+  toast('Photo removed');
+});
+document.getElementById('lbShareBtn').addEventListener('click', () => sharePhoto(lightboxDate));
 
 document.querySelectorAll('[data-wrange]').forEach(tab => {
   tab.addEventListener('click', () => {
@@ -2852,14 +3051,26 @@ function renderWeightLog(){
   [...weightEntries].reverse().forEach(en => {
     const unit = wUnit.value;
     const display = unit === 'kg' ? (en.lb/2.20462) : en.lb;
+    const photoCell = en.has_photo
+      ? `<img class="wphoto-thumb" data-date="${en.date}" src="${weightPhotoUrl(en.date)}" alt="Progress photo for ${en.date}">`
+      : `<button class="wphoto-add" data-date="${en.date}" title="Add a photo">+</button>`;
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${en.date}</td><td>${display.toFixed(1)} ${unit}</td><td><button class="del" data-date="${en.date}">delete</button></td>`;
+    tr.innerHTML = `<td>${en.date}</td><td>${display.toFixed(1)} ${unit}</td><td>${photoCell}</td><td><button class="del" data-date="${en.date}">delete</button></td>`;
     body.appendChild(tr);
   });
   body.querySelectorAll('.del').forEach(btn => {
     btn.addEventListener('click', async () => {
       await api(`/api/weight?person=${encodeURIComponent(currentPerson)}&date=${btn.dataset.date}`, {method:'DELETE'});
       await loadWeight();
+    });
+  });
+  body.querySelectorAll('.wphoto-thumb').forEach(img => {
+    img.addEventListener('click', () => openPhotoLightbox(img.dataset.date));
+  });
+  body.querySelectorAll('.wphoto-add').forEach(btn => {
+    btn.addEventListener('click', () => {
+      photoRowTargetDate = btn.dataset.date;
+      document.getElementById('wPhotoRowInput').click();
     });
   });
 }
