@@ -891,6 +891,49 @@ def _ollama_generate_lines(prompt, timeout=20):
     return [l for l in lines if l]
 
 
+# Whole fresh produce a person buys as one piece, never fewer -- extend this
+# list if another one comes up (garlic cloves, lemon wedges, etc. all hit the
+# same problem). Kept as a plain list, not an AI call: two live trials of
+# asking the local model to do this same judgment gave two different wrong
+# answers (once it stripped every line's count, once it edited the wrong line
+# entirely) -- not safe to point at a real shopping list. A fixed list is
+# less clever but actually correct every time.
+WHOLE_PRODUCE_ITEMS = [
+    "avocado", "onion", "garlic", "lemon", "lime", "tomato", "bell pepper",
+    "cucumber", "apple", "banana", "orange", "potato",
+]
+
+_PRODUCE_PORTION_RE = re.compile(
+    r"\b(slice|sliced|wedge|piece|mashed|diced|chopped|minced|cubed?|"
+    r"grated|shredded|half|quarter)\b"
+)
+_PRODUCE_WEIGHT_RE = re.compile(r"^\s*\d+(\.\d+)?\s*(g|gram|grams|oz|ounce|ounces)\b")
+_PRODUCE_FRACTION_RE = re.compile(r"^\s*\d+/\d+\s")
+
+
+def _simplify_produce_line(name):
+    """'50g mashed avocado' or '1/4 avocado, sliced' names a per-serving
+    fraction of a whole piece of produce, not a real shopping quantity -- an
+    avocado is bought whole regardless of how many sandwiches used a slice of
+    it (a real case: someone hand-editing 'Avocado slice x5' down to plain
+    'Avocado' after every push). Returns the plain produce name to
+    substitute, or None to leave the line untouched -- e.g. a bare '2
+    avocados' with no portion wording is already a real shopping quantity."""
+    low = name.lower()
+    for produce in WHOLE_PRODUCE_ITEMS:
+        if produce not in low:
+            continue
+        if re.fullmatch(rf"(\d+\s+)?{re.escape(produce)}s?", low.strip()):
+            return None
+        if (
+            _PRODUCE_PORTION_RE.search(low)
+            or _PRODUCE_WEIGHT_RE.match(low)
+            or _PRODUCE_FRACTION_RE.match(low)
+        ):
+            return produce.title()
+    return None
+
+
 def _ollama_generate_recipe(dish, timeout=25):
     """Home-cook-level ingredients + prep steps for a planned meal. Same
     accuracy stance as dish ideas above -- this is for 'how do I make this',
@@ -1571,7 +1614,11 @@ class Handler(BaseHTTPRequestHandler):
         # "Egg sandwich" isn't a shopping item, "low sodium wheat bread" is. Falls
         # back to the dish/food name for rows with no ingredients on file (e.g.
         # picked from the quick wizard, which doesn't break dishes into ingredients).
+        # Whole-produce lines (see _simplify_produce_line) get normalized to the
+        # plain produce name *before* counting, so e.g. "50g mashed avocado" and
+        # "1/4 avocado, sliced" collapse into one "Avocado" line, not two.
         counts = {}
+        bare_names = set()
         for r in rows:
             items = []
             if r["ingredients"]:
@@ -1580,7 +1627,12 @@ class Handler(BaseHTTPRequestHandler):
                 except (json.JSONDecodeError, TypeError):
                     items = []
             keys = [(i.strip(), None) for i in items] if items else [(r["name"], r["brand"])]
-            for k in keys:
+            for name, brand in keys:
+                simplified = _simplify_produce_line(name)
+                if simplified:
+                    name, brand = simplified, None
+                    bare_names.add(name)
+                k = (name, brand)
                 counts[k] = counts.get(k, 0) + 1
 
         try:
@@ -1588,18 +1640,22 @@ class Handler(BaseHTTPRequestHandler):
         except (urllib.error.URLError, TimeoutError) as e:
             return self._error(f"could not reach Home Assistant: {e}", 502)
 
-        added = 0
-        skipped = []
-        errors = []
+        labels = []
         for (name, brand), cnt in counts.items():
             label = name
             if brand:
                 label += f" ({brand})"
-            if cnt > 1:
+            if cnt > 1 and name not in bare_names:
                 label += f" x{cnt}"
+            labels.append(label)
+
+        added = 0
+        skipped = []
+        errors = []
+        for label in labels:
             norm = _normalize_shopping_label(label)
             if norm in existing:
-                skipped.append(name)
+                skipped.append(label)
                 continue
             try:
                 _ha_add_shopping_item(label)
