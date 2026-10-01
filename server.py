@@ -934,6 +934,41 @@ def _simplify_produce_line(name):
     return None
 
 
+# A tablespoon/teaspoon measurement is a fraction of a bottle or jar someone
+# already buys whole -- nobody shops for "1 tablespoon of ranch dressing",
+# they check if they have the bottle. Unlike whole produce this doesn't need
+# a per-item word list at all: the unit itself is the tell, since virtually
+# everything measured in spoonfuls for a home recipe (condiments, spreads,
+# oils, sauces, honey/syrup) is bought as one container regardless of how
+# many spoonfuls a recipe uses. Deliberately NOT extended to "cup" -- a cup
+# is ambiguous (a cup of milk is poured from a jug, but a cup of yogurt is
+# often literally one purchased single-serve container), so leave cup-based
+# lines alone rather than guess wrong.
+_SPOON_UNIT_RE = re.compile(
+    r"^\s*\d+(\.\d+|\s*/\s*\d+)?\s*(tablespoons?|tbsp\.?|teaspoons?|tsp\.?)\s+(of\s+)?",
+    re.IGNORECASE,
+)
+
+
+def _simplify_spoon_measured_line(name):
+    """'1 tablespoon low-fat ranch dressing' -> 'Low-fat ranch dressing'.
+    Returns None (line untouched) if it doesn't start with a tablespoon/
+    teaspoon quantity, or if stripping that prefix leaves nothing."""
+    m = _SPOON_UNIT_RE.match(name)
+    if not m:
+        return None
+    rest = name[m.end():].strip(" ,")
+    if not rest:
+        return None
+    return rest[0].upper() + rest[1:]
+
+
+def _simplify_shopping_line(name):
+    """Dispatches to whichever line-simplification rule applies (whole
+    produce, then spoon-measured condiments), or None if neither does."""
+    return _simplify_produce_line(name) or _simplify_spoon_measured_line(name)
+
+
 def _ollama_generate_recipe(dish, timeout=25):
     """Home-cook-level ingredients + prep steps for a planned meal. Same
     accuracy stance as dish ideas above -- this is for 'how do I make this',
@@ -1614,9 +1649,10 @@ class Handler(BaseHTTPRequestHandler):
         # "Egg sandwich" isn't a shopping item, "low sodium wheat bread" is. Falls
         # back to the dish/food name for rows with no ingredients on file (e.g.
         # picked from the quick wizard, which doesn't break dishes into ingredients).
-        # Whole-produce lines (see _simplify_produce_line) get normalized to the
-        # plain produce name *before* counting, so e.g. "50g mashed avocado" and
-        # "1/4 avocado, sliced" collapse into one "Avocado" line, not two.
+        # Whole-produce and spoon-measured-condiment lines (see
+        # _simplify_shopping_line) get normalized to their bare item name
+        # *before* counting, so e.g. "50g mashed avocado" and "1/4 avocado,
+        # sliced" collapse into one "Avocado" line, not two.
         counts = {}
         bare_names = set()
         for r in rows:
@@ -1628,7 +1664,7 @@ class Handler(BaseHTTPRequestHandler):
                     items = []
             keys = [(i.strip(), None) for i in items] if items else [(r["name"], r["brand"])]
             for name, brand in keys:
-                simplified = _simplify_produce_line(name)
+                simplified = _simplify_shopping_line(name)
                 if simplified:
                     name, brand = simplified, None
                     bare_names.add(name)
