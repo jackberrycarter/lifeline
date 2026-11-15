@@ -14,3 +14,7 @@ services:
       - HA_TOKEN=${HA_TOKEN:-}
       - OLLAMA_URL=${OLLAMA_URL:-}
       - OLLAMA_MODEL=${OLLAMA_MODEL:-llama3.2:3b}
+      - OLLAMA_VISION_MODEL=${OLLAMA_VISION_MODEL:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - ANTHROPIC_BASE_URL=${ANTHROPIC_BASE_URL:-https://api.anthropic.com}
+      - COACH_MODEL=${COACH_MODEL:-claude-haiku-5-5}

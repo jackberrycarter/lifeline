@@ -25,6 +25,11 @@ story on its own, not something to hide.
   scheduling (warm-up / main / cooldown), an AI "fill my week" generator
 - An AI meal-planning chat and a 7-day health checkup, both narrating over
   your real logged data
+- A **Coach** tab — a nutritionist persona that runs an intake interview,
+  sets your targets, logs meals from chat ("had a turkey wrap for lunch"),
+  and does a weekly review. Runs on your local Ollama, or on Claude if you
+  give it an API key (falls back to Ollama if the API fails)
+- Nutrition-label photo reading with a vision-capable local model
 - Streaks and unlockable badges for consistency (deliberately *not* tied to
   food as a reward)
 
@@ -58,6 +63,9 @@ device. That's expected.
 - **Local LLM**: point `OLLAMA_URL` in `.env` at any reachable
   [Ollama](https://ollama.com) instance to enable the AI features. Without
   it, everything else still works — logging, tracking, both calendars.
+  Set `OLLAMA_VISION_MODEL` to a vision model for label-photo reading.
+- **Claude for the Coach**: set `ANTHROPIC_API_KEY` to run the Coach tab on
+  Claude (`COACH_MODEL`, default Haiku). Leave blank to keep it all local.
 - **Home Assistant**: set `HA_URL` + `HA_TOKEN` to enable pushing planned
   meals to a `todo.shopping_list` entity. Leave blank to skip.
 - **USDA API key**: works out of the box on the public `DEMO_KEY` (rate

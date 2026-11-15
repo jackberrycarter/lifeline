@@ -3,6 +3,7 @@
 import base64
 import binascii
 import datetime
+import difflib
 import json
 import os
 import re
@@ -27,8 +28,16 @@ HA_URL = os.environ.get("HA_URL", "").rstrip("/")
 HA_TOKEN = os.environ.get("HA_TOKEN", "")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "").rstrip("/")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "llama3.2:3b")
+# Model used to read photos (nutrition labels). Must be vision-capable --
+# qwen3:8b is not; gemma4 / qwen3.5 are.
+OLLAMA_VISION_MODEL = os.environ.get("OLLAMA_VISION_MODEL", "") or OLLAMA_MODEL
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 ANTHROPIC_MODEL = "claude-opus-5"
+# The coach (chat, meal parsing for its log cards, label comments, weekly
+# review) runs on Claude Haiku since 2026-11-11 -- gemma4:12b was too weak at
+# conversation. Local Ollama stays as the fallback if the API call fails.
+# Set COACH_MODEL= (empty) in .env to put the coach back on Ollama.
+COACH_MODEL = os.environ.get("COACH_MODEL", "claude-haiku-5-5")
 ANTHROPIC_BASE_URL = os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/")
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
@@ -209,6 +218,7 @@ def init_db():
         );
         """
     )
+    _coach_init_tables(conn)
     # additive migrations for columns introduced after the initial release;
     # ALTER TABLE ADD COLUMN errors if the column already exists, so probe first.
     def add_column_if_missing(table, column, decl):
@@ -519,7 +529,7 @@ def _build_synopsis_stats_text(person, start, today, goals):
     return "\n".join(lines)
 
 
-def _ollama_generate_synopsis(stats_text, timeout=45):
+def _ollama_generate_synopsis(stats_text, timeout=90):
     prompt = (
         "You are a friendly, encouraging health coach reviewing someone's own tracked "
         "data from the last 7 days. Use ONLY the numbers given below -- never invent "
@@ -876,8 +886,51 @@ def _ollama_chat(messages, system=None, tools=None, timeout=90):
     return {"content": content}
 
 
-def _ollama_generate_lines(prompt, timeout=20):
-    """Local LLM host (see OLLAMA_URL), typically a GPU box on the LAN.
+def _claude_chat(messages, system=None, tools=None, timeout=90, model=None):
+    """Same {"content": [blocks]} in/out shape as _ollama_chat, against the
+    Anthropic Messages API (raw HTTP like the rest of this stdlib-only app).
+    Returned blocks (thinking included) go back to the API unchanged."""
+    clean = []
+    for m in messages:
+        c = m["content"]
+        if isinstance(c, str):
+            c = [{"type": "text", "text": c}] if c.strip() else []
+        else:
+            c = [b for b in c if not (b.get("type") == "text" and not (b.get("text") or "").strip())]
+        if c:
+            clean.append({"role": m["role"], "content": c})
+    body = {"model": model or COACH_MODEL, "max_tokens": 16000, "messages": clean,
+            "output_config": {"effort": "low"}}
+    if system:
+        body["system"] = system
+    if tools:
+        body["tools"] = tools
+    req = urllib.request.Request(
+        f"{ANTHROPIC_BASE_URL}/v1/messages", data=json.dumps(body).encode(), method="POST",
+        headers={"Content-Type": "application/json", "x-api-key": ANTHROPIC_API_KEY,
+                 "anthropic-version": "2023-06-01"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read())
+    if data.get("stop_reason") == "refusal":
+        raise ValueError("model refused")
+    u = data.get("usage") or {}
+    print(f"coach-claude {body['model']} in={u.get('input_tokens')} out={u.get('output_tokens')}", flush=True)
+    return {"content": data.get("content") or []}
+
+
+def _coach_chat(messages, system=None, tools=None, timeout=90):
+    """Coach's model call: Claude when configured, local Ollama as fallback."""
+    if COACH_MODEL and ANTHROPIC_API_KEY:
+        try:
+            return _claude_chat(messages, system=system, tools=tools, timeout=timeout)
+        except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError) as e:
+            detail = e.read().decode()[:300] if isinstance(e, urllib.error.HTTPError) else e
+            print(f"coach-claude failed, falling back to Ollama: {detail}", flush=True)
+    return _ollama_chat(messages, system=system, tools=tools, timeout=timeout)
+
+
+def _ollama_generate_lines(prompt, timeout=60):
+    """Local LLM (see OLLAMA_URL).
     Used ONLY for creative dish-name ideas -- every nutrition number shown to
     the user still comes from USDA/OFF, never from the model, since a small local
     model has no business inventing calorie counts for a health tracker."""
@@ -894,10 +947,10 @@ def _ollama_generate_lines(prompt, timeout=20):
 # Whole fresh produce a person buys as one piece, never fewer -- extend this
 # list if another one comes up (garlic cloves, lemon wedges, etc. all hit the
 # same problem). Kept as a plain list, not an AI call: two live trials of
-# asking the local model to do this same judgment gave two different wrong
-# answers (once it stripped every line's count, once it edited the wrong line
-# entirely) -- not safe to point at a real shopping list. A fixed list is
-# less clever but actually correct every time.
+# asking qwen3:8b to do this same judgment gave two different wrong answers
+# (once it stripped every line's count, once it edited the wrong line
+# entirely) -- not safe to point at a real shopping list. A fixed list
+# is less clever but actually correct every time.
 WHOLE_PRODUCE_ITEMS = [
     "avocado", "onion", "garlic", "lemon", "lime", "tomato", "bell pepper",
     "cucumber", "apple", "banana", "orange", "potato",
@@ -915,10 +968,10 @@ def _simplify_produce_line(name):
     """'50g mashed avocado' or '1/4 avocado, sliced' names a per-serving
     fraction of a whole piece of produce, not a real shopping quantity -- an
     avocado is bought whole regardless of how many sandwiches used a slice of
-    it (a real case: someone hand-editing 'Avocado slice x5' down to plain
-    'Avocado' after every push). Returns the plain produce name to
-    substitute, or None to leave the line untouched -- e.g. a bare '2
-    avocados' with no portion wording is already a real shopping quantity."""
+    it (users hand-edited exactly this case: 'Avocado slice x5' -> 'Avocado').
+    Returns the plain produce name to substitute, or None to leave the line
+    untouched -- e.g. a bare '2 avocados' with no portion wording is already
+    a real shopping quantity."""
     low = name.lower()
     for produce in WHOLE_PRODUCE_ITEMS:
         if produce not in low:
@@ -969,7 +1022,7 @@ def _simplify_shopping_line(name):
     return _simplify_produce_line(name) or _simplify_spoon_measured_line(name)
 
 
-def _ollama_generate_recipe(dish, timeout=25):
+def _ollama_generate_recipe(dish, timeout=90):
     """Home-cook-level ingredients + prep steps for a planned meal. Same
     accuracy stance as dish ideas above -- this is for 'how do I make this',
     not a nutrition source, so the local model is fine here."""
@@ -1007,7 +1060,7 @@ def _ollama_generate_recipe(dish, timeout=25):
     return ingredients, instructions
 
 
-def _ollama_parse_meal_text(text, timeout=30):
+def _ollama_parse_meal_text(text, timeout=90, chat=None):
     """Breaks free text like 'a bowl of cereal with milk' into individual food
     items + household portions. Same non-negotiable rule as everywhere else in
     this app: the model never sees or returns a nutrition number -- it only
@@ -1018,7 +1071,7 @@ def _ollama_parse_meal_text(text, timeout=30):
         "parse_food_items with the result."
     )
     messages = [{"role": "user", "content": [{"type": "text", "text": text}]}]
-    result = _ollama_chat(messages, system=system, tools=[PARSE_MEAL_TOOL], timeout=timeout)
+    result = (chat or _ollama_chat)(messages, system=system, tools=[PARSE_MEAL_TOOL], timeout=timeout)
     for block in result.get("content", []):
         if block.get("type") == "tool_use" and block.get("name") == "parse_food_items":
             return block.get("input", {}).get("items", []) or []
@@ -1070,7 +1123,1324 @@ def _resolve_portion_grams(fdc_id, food_name, unit, quantity):
     return quantity * 100, "estimated"
 
 
-class Handler(BaseHTTPRequestHandler):
+# ---------- Coach: nutritionist persona (added 2026-11-10) ----------
+# One ongoing coach "relationship" per person, persisted server-side so it's the
+# same conversation on every device. Starts with an intake interview like a new
+# client, then switches to day-to-day coaching. Same non-negotiables as the rest
+# of the app: the model narrates and asks questions, the APP does every number
+# (targets come from _coach_compute_targets, food numbers from USDA/OFF or the
+# person's own saved/recent foods), and nothing gets written to the diary or
+# goals until the person taps a confirm button.
+
+COACH_NAME = "Coach"
+COACH_HISTORY_FOR_MODEL = 16  # visible messages replayed to the model each turn
+
+INTAKE_TOPICS = [
+    ("goal", "Why they're here and their main goal: a goal weight, roughly by when, and why it matters to them personally"),
+    ("basics", "Their sex (needed for the calorie math) and a quick confirm of the age/height on file"),
+    ("health", "Health picture: confirm the conditions and meds on file, their last A1c if they know it, any diet instructions from their doctor, any kidney problems or food allergies"),
+    ("typical_day", "Walk through a typical day of eating from waking up to bedtime, with rough portions and times"),
+    ("drinks", "What they drink in a day: coffee and what goes in it, soda, juice, alcohol, water"),
+    ("snacking", "Snacking: what, when, how much, and what sets it off (boredom, stress, evenings, TV)"),
+    ("schedule", "Work schedule or shifts and how meals fit around it; who cooks, how often they eat out or get takeout"),
+    ("activity", "How active they are now and what kind of movement they'd realistically keep doing"),
+    ("sleep_stress", "Sleep and stress"),
+    ("history", "What they've tried before: what worked, what didn't, and why they stopped"),
+    ("preferences", "Foods they love and won't give up, and foods they can't stand"),
+]
+INTAKE_TOPIC_KEYS = [k for k, _ in INTAKE_TOPICS]
+ACTIVITY_FACTORS = {"sedentary": 1.2, "light": 1.375, "moderate": 1.55, "active": 1.725}
+
+COACH_RECORD_INTAKE_TOOL = {
+    "name": "record_intake",
+    "description": (
+        "Save what the client told you about one intake topic, as a short factual summary in "
+        "your own words (1-3 sentences, include specifics like portions, times, brands). Call it "
+        "as soon as a topic has been answered, then move on to the next topic. Also fill the "
+        "optional structured fields whenever the client has given them."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "topic": {"type": "string", "enum": INTAKE_TOPIC_KEYS},
+            "summary": {"type": "string"},
+            "sex": {"type": "string", "enum": ["male", "female"]},
+            "goal_weight_lb": {"type": "number"},
+            "activity_level": {"type": "string", "enum": list(ACTIVITY_FACTORS)},
+        },
+        "required": ["topic", "summary"],
+    },
+}
+COACH_FINISH_INTAKE_TOOL = {
+    "name": "finish_intake",
+    "description": (
+        "Call once every intake topic is covered. The app then calculates daily targets from the "
+        "intake and shows them to the client to approve. Do not put any numbers in your reply."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "client_summary": {"type": "string", "description": "3-5 sentence summary of this client for your file"},
+            "focus_areas": {"type": "array", "items": {"type": "string"},
+                            "description": "the 2-3 specific things to work on first, in priority order"},
+            "pace": {"type": "string", "enum": ["gentle", "steady", "aggressive"],
+                     "description": "how fast they want to lose: gentle ~0.5 lb/wk, steady ~1, aggressive ~1.5"},
+        },
+        "required": ["client_summary", "focus_areas", "pace"],
+    },
+}
+COACH_REMEMBER_TOOL = {
+    "name": "remember",
+    "description": (
+        "Add a lasting fact about the client to your file (a preference, schedule change, struggle, "
+        "a win, something to follow up on). Short, one sentence."
+    ),
+    "input_schema": {"type": "object", "properties": {"note": {"type": "string"}}, "required": ["note"]},
+}
+COACH_GET_PROGRESS_TOOL = {
+    "name": "get_progress",
+    "description": (
+        "Get the client's real tracked numbers for the last N days: weight trend, food-logging "
+        "consistency and averages, exercise, blood pressure, sleep. Use for any question about "
+        "progress beyond the 14-day snapshot you already have."
+    ),
+    "input_schema": {"type": "object", "properties": {"days": {"type": "integer", "description": "7 to 90"}},
+                     "required": ["days"]},
+}
+COACH_GET_FOOD_LOG_TOOL = {
+    "name": "get_food_log",
+    "description": "Get exactly what the client logged, item by item, for a date range (max 14 days).",
+    "input_schema": {"type": "object", "properties": {
+        "start_date": {"type": "string", "description": "YYYY-MM-DD"},
+        "end_date": {"type": "string", "description": "YYYY-MM-DD"},
+    }, "required": ["start_date", "end_date"]},
+}
+COACH_LOG_FOOD_TOOL = {
+    "name": "log_food",
+    "description": (
+        "Call immediately whenever the client mentions something they ate or drank -- no asking "
+        "first. Pass their description here, one call per meal. The app "
+        "looks up real nutrition data (their own usual foods first) and shows them a card to "
+        "confirm before anything is logged. Never estimate calories yourself."
+    ),
+    "input_schema": {"type": "object", "properties": {
+        "description": {"type": "string", "description": "what they ate, in their words, with amounts"},
+        "meal": {"type": "string", "enum": list(MEALS)},
+        "date": {"type": "string", "description": "YYYY-MM-DD, default today"},
+    }, "required": ["description", "meal"]},
+}
+COACH_INTAKE_TOOLS = [COACH_RECORD_INTAKE_TOOL, COACH_FINISH_INTAKE_TOOL]
+COACH_ACTIVE_TOOLS = [COACH_LOG_FOOD_TOOL, COACH_GET_PROGRESS_TOOL, COACH_GET_FOOD_LOG_TOOL,
+                      COACH_REMEMBER_TOOL, COACH_RECORD_INTAKE_TOOL]
+
+COACH_RULES = (
+    "RULES (never break these):\n"
+    "- Never invent numbers. Only quote numbers that appear in the client file, snapshot, or a "
+    "tool result. If you need data you don't have, call a tool; if it isn't tracked, say so.\n"
+    "- Never state calories or macros for a food from memory. To log food, call log_food.\n"
+    "- Never frame food as a reward for exercise or as something earned.\n"
+    "- No medication changes, dosing, or handling low blood sugar. For those, or anything "
+    "alarming (BP 180/120 or higher, chest pain, very high or low sugars, fainting), tell them "
+    "to contact their doctor, or 911 in an emergency.\n"
+    "- You are not a licensed dietitian. When it really matters, suggest raising it with their "
+    "doctor or a registered dietitian.\n"
+    "- Plain text only, no markdown headings or tables. Keep replies short: 2-5 sentences, "
+    "one question at a time."
+)
+
+
+def _coach_init_tables(conn):
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS coach_profile (
+            person TEXT PRIMARY KEY,
+            status TEXT NOT NULL DEFAULT 'intake',
+            profile_json TEXT NOT NULL DEFAULT '{}',
+            started_date TEXT,
+            completed_date TEXT
+        );
+        CREATE TABLE IF NOT EXISTS coach_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            person TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            role TEXT NOT NULL,
+            text TEXT NOT NULL DEFAULT '',
+            kind TEXT NOT NULL DEFAULT 'chat',
+            payload TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_coach_messages_person ON coach_messages(person, id);
+        CREATE TABLE IF NOT EXISTS coach_checkins (
+            person TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            date TEXT NOT NULL,
+            PRIMARY KEY (person, kind, date)
+        );
+        """
+    )
+
+
+def _coach_load(person):
+    conn = get_db()
+    row = conn.execute("SELECT * FROM coach_profile WHERE person=?", (person,)).fetchone()
+    conn.close()
+    if not row:
+        return None
+    d = dict(row)
+    try:
+        d["profile"] = json.loads(d.pop("profile_json") or "{}")
+    except json.JSONDecodeError:
+        d["profile"] = {}
+    d["profile"].setdefault("answers", {})
+    d["profile"].setdefault("notes", [])
+    return d
+
+
+def _coach_save(person, status, profile, started=None, completed=None):
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO coach_profile(person, status, profile_json, started_date, completed_date) "
+        "VALUES (?,?,?,?,?) ON CONFLICT(person) DO UPDATE SET status=excluded.status, "
+        "profile_json=excluded.profile_json, "
+        "started_date=COALESCE(excluded.started_date, coach_profile.started_date), "
+        "completed_date=COALESCE(excluded.completed_date, coach_profile.completed_date)",
+        (person, status, json.dumps(profile), started, completed),
+    )
+    conn.commit()
+    conn.close()
+
+
+def _coach_add_message(person, role, text, kind="chat", payload=None):
+    conn = get_db()
+    cur = conn.execute(
+        "INSERT INTO coach_messages(person, created_at, role, text, kind, payload) VALUES (?,?,?,?,?,?)",
+        (person, datetime.datetime.utcnow().isoformat(timespec="seconds") + "Z", role, text or "", kind,
+         json.dumps(payload) if payload is not None else None),
+    )
+    conn.commit()
+    new_id = cur.lastrowid
+    conn.close()
+    return new_id
+
+
+def _coach_messages(person, limit=200):
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT id, created_at, role, text, kind, payload FROM coach_messages WHERE person=? "
+        "ORDER BY id DESC LIMIT ?", (person, limit),
+    ).fetchall()
+    conn.close()
+    out = []
+    for r in reversed(rows):
+        d = dict(r)
+        d["payload"] = json.loads(d["payload"]) if d["payload"] else None
+        out.append(d)
+    return out
+
+
+def _coach_history_for_model(rows):
+    """Visible chat -> model turns. Cards become an '(App note: ...)' on the user
+    side, never text in the coach's own voice: when the note sat in the
+    assistant turn, the 8B model started *imitating* it ("[Showed a card...]")
+    instead of actually calling log_food. Consecutive same-role turns merge."""
+    turns = []
+    def add(role, text):
+        text = (text or "").strip()
+        if not text:
+            return
+        if turns and turns[-1]["role"] == role:
+            turns[-1]["content"] += "\n\n" + text
+        else:
+            turns.append({"role": role, "content": text})
+    for m in rows:
+        p = m.get("payload") or {}
+        if m["kind"] == "checkin":
+            add("assistant", m["text"])
+            continue
+        add("assistant" if m["role"] == "assistant" else "user", m["text"])
+        if m["kind"] == "log_proposal" and p.get("label"):
+            add("user", f"(App note: the app read a nutrition label photo -- {_coach_label_summary(p)} "
+                        f"Log card status: {p.get('status','pending')}.)")
+        elif m["kind"] == "log_proposal":
+            names = ", ".join(i.get("name", "?") for i in p.get("items", []))
+            add("user", f"(App note: the app showed a log card for {p.get('meal','')} with {names}. "
+                        f"Status: {p.get('status','pending')}.)")
+        elif m["kind"] == "targets":
+            add("user", f"(App note: the app showed new daily targets. Status: {p.get('status','pending')}.)")
+    return turns
+
+
+def _coach_goals(person):
+    conn = get_db()
+    row = conn.execute("SELECT * FROM goals WHERE person=?", (person,)).fetchone()
+    conn.close()
+    return dict(row) if row else {}
+
+
+def _coach_latest_weight(person):
+    conn = get_db()
+    row = conn.execute("SELECT date, lb FROM weight_entries WHERE person=? ORDER BY date DESC LIMIT 1",
+                       (person,)).fetchone()
+    conn.close()
+    return (row["lb"], row["date"]) if row else (None, None)
+
+
+def _coach_avg_weight(person, end_date, days):
+    start = (datetime.date.fromisoformat(end_date) - datetime.timedelta(days=days - 1)).isoformat()
+    conn = get_db()
+    rows = conn.execute("SELECT lb FROM weight_entries WHERE person=? AND date>=? AND date<=?",
+                        (person, start, end_date)).fetchall()
+    conn.close()
+    return (sum(r["lb"] for r in rows) / len(rows), len(rows)) if rows else (None, 0)
+
+
+def _coach_stall_check(person, today):
+    """Flat trend = 7-day average moved less than 1 lb vs the 7 days ending 3
+    weeks earlier, with enough weigh-ins on both ends to trust it."""
+    now_avg, n_now = _coach_avg_weight(person, today, 7)
+    then_end = (datetime.date.fromisoformat(today) - datetime.timedelta(days=21)).isoformat()
+    then_avg, n_then = _coach_avg_weight(person, then_end, 7)
+    if now_avg is None or then_avg is None or n_now < 2 or n_then < 2:
+        return None
+    return {"now_avg": round(now_avg, 1), "then_avg": round(then_avg, 1),
+            "change": round(now_avg - then_avg, 1), "stalled": abs(now_avg - then_avg) < 1.0}
+
+
+def _coach_progress_text(person, days, today):
+    days = max(7, min(int(num(days, 14)), 90))
+    start_d = datetime.date.fromisoformat(today) - datetime.timedelta(days=days - 1)
+    start = start_d.isoformat()
+    goals = _coach_goals(person)
+    conn = get_db()
+    weights = conn.execute("SELECT date, lb FROM weight_entries WHERE person=? AND date>=? AND date<=? ORDER BY date",
+                           (person, start, today)).fetchall()
+    diary = conn.execute("SELECT date, calories, protein, carbs, fat, sodium, fiber FROM diary_entries "
+                         "WHERE person=? AND date>=? AND date<=?", (person, start, today)).fetchall()
+    ex = conn.execute("SELECT date, activity, duration_min FROM exercise_entries WHERE person=? AND date>=? AND date<=?",
+                      (person, start, today)).fetchall()
+    bp = conn.execute("SELECT date, systolic, diastolic FROM bp_readings WHERE person=? AND date>=? AND date<=? ORDER BY date",
+                      (person, start, today)).fetchall()
+    sleep = conn.execute("SELECT duration_hours FROM sleep_entries WHERE person=? AND date>=? AND date<=?",
+                         (person, start, today)).fetchall()
+    last_log = conn.execute("SELECT MAX(date) d FROM diary_entries WHERE person=?", (person,)).fetchone()["d"]
+    last_ex = conn.execute("SELECT MAX(date) d FROM exercise_entries WHERE person=?", (person,)).fetchone()["d"]
+    conn.close()
+
+    lines = [f"Period: {start} to {today} ({days} days)"]
+    if weights:
+        first, last = weights[0], weights[-1]
+        lines.append(f"Weigh-ins: {len(weights)}. First {first['lb']:.1f} lb on {first['date']}, "
+                     f"latest {last['lb']:.1f} lb on {last['date']} ({last['lb'] - first['lb']:+.1f} lb). "
+                     f"Low {min(w['lb'] for w in weights):.1f}, high {max(w['lb'] for w in weights):.1f}.")
+    else:
+        lines.append("Weigh-ins: none in this period.")
+    stall = _coach_stall_check(person, today)
+    if stall:
+        lines.append(f"7-day average weight now {stall['now_avg']} lb vs {stall['then_avg']} lb three weeks ago "
+                     f"({stall['change']:+.1f} lb){' -- trend is FLAT' if stall['stalled'] else ''}.")
+
+    by_day = {}
+    for r in diary:
+        d = by_day.setdefault(r["date"], dict.fromkeys(("calories", "protein", "carbs", "fat", "sodium", "fiber"), 0))
+        for k in d:
+            d[k] += r[k] or 0
+    n = len(by_day)
+    lines.append(f"Days with food logged: {n}/{days}" + (f" (last logged day overall: {last_log})" if last_log else " (nothing ever logged)"))
+    if n:
+        def avg(k):
+            return sum(d[k] for d in by_day.values()) / n
+        def g(k, unit=""):
+            return f" (target {goals[k]:.0f}{unit})" if goals.get(k) else ""
+        lines.append(f"On logged days, average: {avg('calories'):.0f} kcal{g('calories')}, protein {avg('protein'):.0f}g{g('protein','g')}, "
+                     f"carbs {avg('carbs'):.0f}g{g('carbs','g')}, fat {avg('fat'):.0f}g{g('fat','g')}, "
+                     f"sodium {avg('sodium'):.0f}mg{g('sodium','mg')}, fiber {avg('fiber'):.0f}g. "
+                     "Days with only 1-2 items logged are probably incomplete.")
+        if today in by_day:
+            t = by_day[today]
+            lines.append(f"Today so far: {t['calories']:.0f} kcal, {t['protein']:.0f}g protein, {t['carbs']:.0f}g carbs, {t['sodium']:.0f}mg sodium.")
+        else:
+            lines.append("Today: nothing logged yet.")
+    ex_days = sorted({r["date"] for r in ex})
+    lines.append(f"Exercise: {len(ex_days)} active day(s) in this period" + (f" (last workout overall: {last_ex})" if last_ex else " (none ever logged)"))
+    if bp:
+        lb_ = bp[-1]
+        lines.append(f"Blood pressure: {len(bp)} reading(s), latest {lb_['systolic']}/{lb_['diastolic']} on {lb_['date']} "
+                     f"({_classify_bp(lb_['systolic'], lb_['diastolic'])}).")
+    if sleep:
+        lines.append(f"Sleep: {len(sleep)} night(s) logged, average {sum(r['duration_hours'] for r in sleep)/len(sleep):.1f} h.")
+    return "\n".join(lines)
+
+
+def _coach_food_log_text(person, start, end):
+    try:
+        s = datetime.date.fromisoformat(start)
+        e = datetime.date.fromisoformat(end)
+    except (TypeError, ValueError):
+        return "Dates must be YYYY-MM-DD."
+    if e < s:
+        s, e = e, s
+    if (e - s).days > 13:
+        s = e - datetime.timedelta(days=13)
+    conn = get_db()
+    rows = conn.execute("SELECT date, meal, name, servings_logged, calories, protein FROM diary_entries "
+                        "WHERE person=? AND date>=? AND date<=? ORDER BY date, id",
+                        (person, s.isoformat(), e.isoformat())).fetchall()
+    conn.close()
+    if not rows:
+        return f"Nothing logged from {s} to {e}."
+    out, cur = [], None
+    for r in rows:
+        if r["date"] != cur:
+            cur = r["date"]
+            day = [x for x in rows if x["date"] == cur]
+            out.append(f"{cur}: total {sum(x['calories'] for x in day):.0f} kcal, {sum(x['protein'] for x in day):.0f}g protein")
+        out.append(f"  {r['meal']}: {r['name']} x{r['servings_logged']:g} = {r['calories']:.0f} kcal, {r['protein']:.0f}g protein")
+    return "\n".join(out)
+
+
+def _coach_file_text(person, prof):
+    p = prof["profile"]
+    goals = _coach_goals(person)
+    lb, lb_date = _coach_latest_weight(person)
+    conn = get_db()
+    meds = conn.execute("SELECT name, dosage, schedule FROM medications WHERE person=?", (person,)).fetchall()
+    conn.close()
+    lines = [f"Name: {displayname(person)}"]
+    if goals.get("age"):
+        lines.append(f"Age: {goals['age']:.0f}")
+    if goals.get("height_in"):
+        lines.append(f"Height: {int(goals['height_in']) // 12} ft {int(goals['height_in']) % 12} in")
+    if p.get("sex"):
+        lines.append(f"Sex: {p['sex']}")
+    if lb:
+        lines.append(f"Latest weight: {lb:.1f} lb ({lb_date})")
+    if p.get("goal_weight_lb"):
+        lines.append(f"Goal weight: {p['goal_weight_lb']:.0f} lb")
+    if goals.get("conditions"):
+        lines.append(f"Conditions on file: {goals['conditions']}")
+    if meds:
+        lines.append("Medications on file: " + "; ".join(f"{m['name']} {m['dosage'] or ''} {m['schedule'] or ''}".strip() for m in meds))
+    mb = _coach_meal_budget(goals)
+    if mb:
+        lines.append(f"Per-meal budget (app-calculated, ~30% of the day): about {mb['calories']} kcal, "
+                     f"{mb['protein']}g+ protein, under {mb['carbs']}g carbs, under {mb['sodium']}mg sodium. "
+                     f"A snack: about {mb['snack_calories']} kcal.")
+    tparts = [f"{goals[k]:.0f}{u} {k}" for k, u in (("calories", ""), ("protein", "g"), ("carbs", "g"), ("fat", "g"), ("sodium", "mg")) if goals.get(k)]
+    if tparts:
+        lines.append("Current daily targets: " + ", ".join(tparts))
+    if p.get("client_summary"):
+        lines.append(f"Your summary of them: {p['client_summary']}")
+    if p.get("focus_areas"):
+        lines.append("Focus areas, in order: " + "; ".join(p["focus_areas"]))
+    for k, label in INTAKE_TOPICS:
+        if p["answers"].get(k):
+            lines.append(f"Intake - {k}: {p['answers'][k]}")
+    if p["notes"]:
+        lines.append("Notes you've kept: " + " | ".join(p["notes"][-15:]))
+    return "\n".join(lines)
+
+
+def _coach_meal_budget(goals):
+    cal = goals.get("calories") or 0
+    if not cal:
+        return None
+    return {"calories": int(round(cal * 0.30 / 10) * 10),
+            "protein": int(round((goals.get("protein") or cal * 0.25 / 4) * 0.30)),
+            "carbs": int(round((goals.get("carbs") or cal * 0.40 / 4) * 0.30)),
+            "sodium": int(round(min(goals.get("sodium") or 2300, 2300) * 0.33 / 10) * 10),
+            "snack_calories": int(round(cal * 0.10 / 10) * 10)}
+
+
+def displayname(person):
+    return person[:1].upper() + person[1:]
+
+
+def _coach_system_prompt(person, prof, today):
+    file_text = _coach_file_text(person, prof)
+    who = displayname(person)
+    persona = (
+        f"You are {COACH_NAME}, {who}'s personal nutrition coach inside their own health-tracking app. "
+        "You talk like an experienced, warm, straight-talking dietitian-style coach: practical, a "
+        "little funny, encouraging, never preachy or judgmental. You know diabetes-friendly "
+        "(steady carbs, fiber, protein at every meal) and DASH-style lower-sodium eating well, and "
+        "you favor small specific swaps that fit the foods they actually eat over generic advice. "
+        "For foods they love, fix the portion or the pairing (pour a bowl instead of eating from "
+        "the bag, add protein) before suggesting they give it up. "
+        f"Today is {today}."
+    )
+    if prof["status"] == "intake":
+        answers = prof["profile"]["answers"]
+        remaining = [(k, d) for k, d in INTAKE_TOPICS if not answers.get(k)]
+        missing_struct = []
+        if not prof["profile"].get("sex"):
+            missing_struct.append("sex (basics topic)")
+        if not prof["profile"].get("goal_weight_lb"):
+            missing_struct.append("goal weight (goal topic)")
+        if not prof["profile"].get("activity_level"):
+            missing_struct.append("activity level (activity topic: sedentary/light/moderate/active)")
+        todo = "\n".join(f"- {k}: {d}" for k, d in remaining) or "- none, every topic is covered"
+        return (
+            f"{persona}\n\n"
+            f"This is your intake with {who}, a new client. Run it like a real first appointment: "
+            "if there are no earlier messages, open with a warm, short intro (who you are, that you'll "
+            "ask some questions to get to know them first, about 10 minutes, and there are no wrong "
+            "answers). Then go through the topics below ONE at a time, in order, 1-2 questions per "
+            "message. React briefly and kindly to each answer, and ask a follow-up when an answer is "
+            "vague (how much, how often, what time). Don't lecture or give advice yet -- you're "
+            "listening. Anything already in the client file, confirm instead of asking from scratch.\n"
+            "After each topic is answered, call record_intake for it before moving on.\n\n"
+            f"CLIENT FILE SO FAR:\n{file_text}\n\n"
+            f"TOPICS STILL TO COVER:\n{todo}\n"
+            + (f"Still needed for the calorie math: {', '.join(missing_struct)}.\n" if missing_struct else "")
+            + "\nWhen no topics remain: give a short recap of what you heard and the 2-3 things you'd "
+            "focus on first, ask how fast they want to go (gentle, steady or aggressive), then call "
+            "finish_intake. Don't give a full plan or any numbers -- the app calculates their targets.\n\n"
+            f"{COACH_RULES}"
+        )
+    snapshot = _coach_progress_text(person, 14, today)
+    return (
+        f"{persona}\n\n"
+        f"{who} finished their intake with you on {prof.get('completed_date') or 'an earlier day'}. "
+        "This is your ongoing coaching chat. Use their file and real numbers, push on the focus "
+        "areas, notice patterns, celebrate real wins, and be honest when the data shows a problem "
+        "(including when they haven't been logging -- you can't coach what you can't see). "
+        "You can already SEE their data below: when they ask how they're doing or why the scale "
+        "isn't moving, answer straight away from it, quoting the real numbers (weight trend, "
+        "logged days, averages) -- never ask whether they've been logging, you know.\n"
+        "LOGGING: whenever the client's message mentions anything they ate or drank, call log_food "
+        "right away (one call per meal) -- don't ask permission or ask them to confirm first; the "
+        "app's card IS the confirmation step. When they tell you something lasting about "
+        "themselves, call remember. If an intake answer has changed, call record_intake.\n"
+        "SUGGESTING FOOD: fit it to where they actually are and what they can get in the time they "
+        "have -- their file says when and where they eat. If they're buying at a grocery store "
+        "(their store's deli, grab-and-go case or hot bar), name 2-3 concrete options of the kinds "
+        "really sold there: premade deli sandwiches and wraps, grab-and-go salads, rotisserie "
+        "chicken, hard-boiled eggs, Greek yogurt cups, string cheese, protein snack boxes, cut "
+        "fruit. Say how to pick the better one (protein first; wheat bread or a wrap over a "
+        "croissant or sub roll; dressing on the side; skip the chips) and what to check on the "
+        "label against their per-meal budget -- especially 'servings per container', since many "
+        "deli sandwiches are 2 servings. Remind them they can tap the camera button to snap the "
+        "label and you'll check it. No recipes for food they can't cook right then.\n"
+        "If they push back or add a detail, CHANGE your answer to fit it -- never repeat a "
+        "suggestion you already made. Never say you'll note or remember something unless you "
+        "call remember in the same turn.\n\n"
+        f"CLIENT FILE:\n{file_text}\n\n"
+        f"LAST 14 DAYS (real tracked data):\n{snapshot}\n\n"
+        f"{COACH_RULES}"
+    )
+
+
+def _coach_compute_targets(person, prof):
+    """All target math lives here, never in the model: Mifflin-St Jeor BMR x
+    activity factor, minus a pace-based deficit with safety floors."""
+    p = prof["profile"]
+    goals = _coach_goals(person)
+    lb, _ = _coach_latest_weight(person)
+    height_in = goals.get("height_in") or 0
+    age = goals.get("age") or 0
+    sex = p.get("sex")
+    if not (lb and height_in and age and sex):
+        missing = [n for n, v in (("a weigh-in", lb), ("height", height_in), ("age", age), ("sex", sex)) if not v]
+        return None, f"Missing {', '.join(missing)}"
+    kg, cm = lb * 0.453592, height_in * 2.54
+    bmr = 10 * kg + 6.25 * cm - 5 * age + (5 if sex == "male" else -161)
+    factor = ACTIVITY_FACTORS.get(p.get("activity_level") or "light", 1.375)
+    tdee = bmr * factor
+    pace = {"gentle": 0.5, "steady": 1.0, "aggressive": 1.5}.get(p.get("pace") or "steady", 1.0)
+    floor = 1500 if sex == "male" else 1200
+    calories = max(tdee - pace * 500, tdee * 0.75, floor)
+    calories = round(calories / 50) * 50
+    actual_pace = (tdee - calories) / 500
+
+    goal_lb = p.get("goal_weight_lb") or lb
+    protein = round(min(max(0.7 * goal_lb, 100), 180, calories * 0.35 / 4) / 5) * 5
+    conditions = (goals.get("conditions") or "").lower()
+    diabetic = "diabet" in conditions
+    hypertensive = "hypertens" in conditions or "blood pressure" in conditions
+    carbs = round(calories * (0.33 if diabetic else 0.45) / 4 / 5) * 5
+    fat = round(max(calories - protein * 4 - carbs * 4, calories * 0.2) / 9 / 5) * 5
+    sodium = goals.get("sodium") or 2300
+    sodium = min(sodium, 2300)
+
+    why = [
+        f"Maintenance is about {round(tdee / 50) * 50:.0f} kcal/day for you ({p.get('activity_level') or 'light'} activity).",
+        f"{calories:.0f} kcal/day should lose about {actual_pace:.1f} lb/week.",
+        f"Protein {protein:.0f}g keeps you full and protects muscle while you lose.",
+    ]
+    if diabetic:
+        why.append(f"Carbs {carbs:.0f}g/day: about {carbs/3.5:.0f}g per meal plus a small snack. Steady carbs help your blood sugar.")
+    if hypertensive:
+        why.append(f"Sodium under {sodium:.0f}mg; the AHA's ideal for high blood pressure is 1500mg.")
+    old = {k: goals.get(k) for k in ("calories", "protein", "carbs", "fat", "sodium")}
+    return {"calories": calories, "protein": protein, "carbs": carbs, "fat": fat, "sodium": sodium,
+            "maintenance": round(tdee / 50) * 50, "pace_lb_week": round(actual_pace, 1),
+            "why": why, "old": old, "status": "pending"}, None
+
+
+def _coach_match_usual_food(person, food_name):
+    """The person's own saved and recent foods beat a USDA search (that's how
+    'coffee' turned into coffee ice cream on 2026-11-10). Match when every word
+    of the parsed name appears in one of their foods' names."""
+    words = [w for w in re.findall(r"[a-z]+", food_name.lower()) if len(w) > 2 and w not in ("the", "and", "with", "cup", "of")]
+    if not words:
+        return None
+    conn = get_db()
+    cols = f"name, brand, serving_qty, serving_unit, calories, protein, carbs, fat, {', '.join(NUTRIENT_COLS)}"
+    custom = conn.execute(f"SELECT {cols}, 'custom' AS source FROM custom_foods WHERE person=?", (person,)).fetchall()
+    recent = conn.execute(
+        f"SELECT name, brand, serving_qty, serving_unit, calories/servings_logged AS calories, "
+        f"protein/servings_logged AS protein, carbs/servings_logged AS carbs, fat/servings_logged AS fat, "
+        f"{', '.join(f'{c}/servings_logged AS {c}' for c in NUTRIENT_COLS)}, source FROM diary_entries "
+        "WHERE person=? AND servings_logged > 0 ORDER BY id DESC LIMIT 300", (person,)).fetchall()
+    conn.close()
+    qset = set(words) | {w[:-1] for w in words if w.endswith("s")}
+    for r in list(custom) + list(recent):
+        name_l = (r["name"] or "").lower()
+        if not all(w in name_l or (w.endswith("s") and w[:-1] in name_l) for w in words):
+            continue
+        # ...and the other way: "chicken" must not grab "Chicken Caesar Salad".
+        theirs = [w for w in re.findall(r"[a-z]+", name_l) if len(w) > 2 and w not in _STOP and w not in ("grab", "kroger", "brand")]
+        covered = sum(1 for w in theirs if w in qset or any(w.startswith(q) for q in qset))
+        if not theirs or covered / len(theirs) > 0.5 or (len(theirs) >= 4 and covered >= 2):
+            return dict(r)
+    return None
+
+
+ZERO_CAL_DRINKS = re.compile(
+    r"^(diet|zero|sugar[- ]?free)\b.*|.*\b(coke|pepsi|sprite|soda|dr\.? pepper|mountain dew) (zero|diet)\b.*|"
+    r"^(water|sparkling water|seltzer|club soda|black coffee|unsweetened (iced )?tea|green tea|hot tea|tea)$|"
+    r".*\bzero sugar\b.*", re.I)
+_STOP = {"the", "and", "with", "of", "a", "an", "cup", "cups", "fresh", "plain", "large", "small", "medium"}
+
+
+def _coach_name_ok(query, result_name):
+    """A USDA hit has to share most of the query's words -- 'diet coke' coming
+    back as 'Roll, diet' at 925 kcal is exactly what this blocks."""
+    words = [w for w in re.findall(r"[a-z]+", query.lower()) if w not in _STOP and len(w) > 2]
+    if not words:
+        return True
+    name = (result_name or "").lower()
+    hits = sum(1 for w in words if w in name or (w.endswith("s") and w[:-1] in name))
+    return hits == len(words) if len(words) <= 2 else hits / len(words) > 0.5
+
+
+def _coach_usda_matches(food_name):
+    """USDA hits that pass the name check, generic (unbranded) entries first --
+    'coffee' ranked a branded coffee ICE CREAM first (2026-11-11). If nothing
+    passes, fall back to the head noun ('everything bagel' -> 'bagel'), since
+    USDA only has the generic item. Returns (matches, fallback_word_or_None)."""
+    def pick(q):
+        m = [x for x in _usda_search(q, page_size=6) if _coach_name_ok(q, x.get("name"))]
+        m.sort(key=lambda x: bool((x.get("brand") or "").strip()))
+        return m
+    m = pick(food_name)
+    if m:
+        return m, None
+    words = [w for w in re.findall(r"[a-z]+", food_name.lower()) if w not in _STOP and len(w) > 2]
+    if len(words) >= 2:
+        m = pick(words[-1])
+        if m:
+            return m, words[-1]
+    return [], None
+
+
+def _coach_resolve_food_text(person, text):
+    items = _ollama_parse_meal_text(text, chat=_coach_chat)
+    resolved, unresolved = [], []
+    for item in items[:8]:
+        food_name = (item.get("food_name") or "").strip()
+        if not food_name:
+            continue
+        quantity = num(item.get("quantity"), 1) or 1
+        unit = (item.get("unit") or "serving").strip() or "serving"
+        usual = _coach_match_usual_food(person, food_name)
+        if usual and unit.lower() not in DIRECT_UNIT_GRAMS:
+            # "2 tbsp" of something whose usual serving is 40g is ONE usual
+            # portion, not two (2026-11-11). Only count multiples when the unit
+            # is a whole-serving unit or the usual's own unit.
+            u = unit.lower().rstrip("s")
+            same = u in ("serving", "each", "piece", "item", "") or u == (usual.get("serving_unit") or "").lower().rstrip("s")
+            n = quantity if same else 1
+            usual["servings_logged"] = n
+            usual["portion_note"] = f"your usual, x{n:g}" + ("" if same else f" (you said {quantity:g} {unit})")
+            resolved.append(usual)
+            continue
+        if ZERO_CAL_DRINKS.match(food_name.strip()):
+            zero = {k: 0 for k in ["calories", "protein", "carbs", "fat"] + NUTRIENT_COLS}
+            zero.update(name=food_name.strip().title(), brand=None, serving_qty=1, serving_unit=unit,
+                        servings_logged=quantity, source="coach", portion_note="zero-calorie drink")
+            resolved.append(zero)
+            continue
+        matches, fallback = _coach_usda_matches(food_name)
+        if not matches:
+            unresolved.append(food_name)
+            continue
+        food = matches[0]
+        grams, basis = _resolve_portion_grams(food.get("source_ref"), food_name, unit, quantity)
+        scale = grams / 100.0
+        for k in ["calories", "protein", "carbs", "fat"] + NUTRIENT_COLS:
+            food[k] = (food.get(k) or 0) * scale
+        food["serving_qty"] = round(grams, 1)
+        food["serving_unit"] = "g"
+        food["servings_logged"] = 1
+        food["portion_note"] = f"{quantity:g} {unit} ≈ {grams:.0f}g" + (" (estimated)" if basis == "estimated" else "")
+        if fallback:
+            food["portion_note"] += f" (closest match for '{food_name}')"
+        resolved.append(food)
+    return resolved, unresolved
+
+
+def _coach_item_totals(it):
+    s = num(it.get("servings_logged"), 1)
+    return {k: num(it.get(k)) * s for k in ["calories", "protein", "carbs", "fat"] + NUTRIENT_COLS}
+
+
+def _coach_apply_record(person, prof, inp):
+    topic = inp.get("topic")
+    if topic not in INTAKE_TOPIC_KEYS or not (inp.get("summary") or "").strip():
+        return "Not saved: topic must be one of " + ", ".join(INTAKE_TOPIC_KEYS) + " with a summary."
+    p = prof["profile"]
+    p["answers"][topic] = inp["summary"].strip()[:600]
+    # Structured fields only count under their own topic -- otherwise the model
+    # "helpfully" guesses an activity level before it has asked about activity.
+    if topic == "basics" and inp.get("sex") in ("male", "female"):
+        p["sex"] = inp["sex"]
+    gw = num(inp.get("goal_weight_lb"), 0)
+    if topic == "goal" and 80 <= gw <= 500:
+        p["goal_weight_lb"] = gw
+    if topic == "activity" and inp.get("activity_level") in ACTIVITY_FACTORS:
+        p["activity_level"] = inp["activity_level"]
+    _coach_save(person, prof["status"], p)
+    left = [k for k in INTAKE_TOPIC_KEYS if not p["answers"].get(k)]
+    return f"Saved {topic}. " + (f"Topics left: {', '.join(left)}." if left else "All topics covered.")
+
+
+def _coach_intake_catchup(person, prof, coach_question, user_text):
+    """The 8B model sometimes moves on to the next question without filing the
+    answer it just got. A small second pass, with only the last exchange and
+    only the record tool, files whatever that answer covered."""
+    left = [(k, d) for k, d in INTAKE_TOPICS if not prof["profile"]["answers"].get(k)]
+    if not left:
+        return
+    system = (
+        "You file intake notes for a nutrition coach. Topics not yet filed:\n"
+        + "\n".join(f"- {k}: {d}" for k, d in left)
+        + "\nRead the coach's question and the client's answer. For EACH topic the answer actually "
+        "covers, call record_intake with a 1-3 sentence factual summary (fill sex / goal_weight_lb / "
+        "activity_level only if the client stated them). If it covers none, reply with just: none"
+    )
+    msg = f"Coach asked: {coach_question or '(intro)'}\n\nClient answered: {user_text}"
+    resp = _coach_chat([{"role": "user", "content": [{"type": "text", "text": msg}]}],
+                        system=system, tools=[COACH_RECORD_INTAKE_TOOL], timeout=90)
+    for b in resp.get("content", []):
+        if b.get("type") == "tool_use" and b.get("name") == "record_intake":
+            _coach_apply_record(person, prof, b.get("input") or {})
+
+
+def _coach_make_log_card(person, text, desc, meal, date):
+    try:
+        items, unresolved = _coach_resolve_food_text(person, desc)
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+        items, unresolved = [], [desc]
+    if not items:
+        return None, items, unresolved
+    mid = _coach_add_message(person, "assistant", text, "log_proposal", {
+        "meal": meal, "date": date, "items": items, "unresolved": unresolved, "status": "pending",
+        "description": desc})
+    return mid, items, unresolved
+
+
+ATE_RE = re.compile(r"\b(ate|eaten|had|have had|eating|drank|drinking|for (breakfast|lunch|dinner|supper)|snacked|grabbed|munched)\b", re.I)
+QUESTION_RE = re.compile(r"^\s*(should|can|could|what|how|is|are|would|do|does|why)\b|\?\s*$", re.I)
+
+
+def _coach_guess_meal(text, client_hour):
+    t = text.lower()
+    for meal, words in (("breakfast", ("breakfast",)), ("lunch", ("lunch",)), ("dinner", ("dinner", "supper")),
+                        ("snack", ("snack", "popcorn", "skinny pop", "chips"))):
+        if any(w in t for w in words):
+            return meal
+    h = client_hour if client_hour is not None else 12
+    return "breakfast" if h < 11 else "lunch" if h < 15 else "snack" if h < 17 else "dinner" if h < 21 else "snack"
+
+
+def _coach_run_turn(person, prof, today, user_text, client_hour=None):
+    before = dict(prof["profile"]["answers"])
+    was_intake = prof["status"] == "intake"
+    prev = [m for m in _coach_messages(person, 6) if m["role"] == "assistant" and m["text"]]
+    coach_question = prev[-1]["text"] if prev else ""
+    created = _coach_run_turn_inner(person, prof, today, user_text)
+    # Backstop: the 8B model only calls log_food some of the time. If the client
+    # plainly said they ate something and no card came up, make the card here --
+    # it's still just a proposal they confirm, so a false positive costs a tap.
+    if (not was_intake and user_text and ATE_RE.search(user_text) and not QUESTION_RE.search(user_text)
+            and not any(m["kind"] == "log_proposal" for m in _coach_messages(person, 4) if m["id"] in created)):
+        mid, _, _ = _coach_make_log_card(person, "", user_text, _coach_guess_meal(user_text, client_hour), today)
+        if mid:
+            created.append(mid)
+    if was_intake and prof["status"] == "intake" and user_text and prof["profile"]["answers"] == before:
+        try:
+            _coach_intake_catchup(person, prof, coach_question, user_text)
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+            pass
+    return created
+
+
+def _coach_run_turn_inner(person, prof, today, user_text):
+    """One client turn: replay recent history + this message, let the model use
+    tools, persist every visible message and card. Returns new messages."""
+    history = _coach_history_for_model(_coach_messages(person, COACH_HISTORY_FOR_MODEL))
+    nudge = user_text or ("(The client just opened the coach for the first time. Introduce yourself and start the intake.)"
+                          if not history else "(The client is back. Pick up where you left off.)")
+    if history and history[-1]["role"] == "user":
+        history[-1]["content"] += "\n\n" + nudge
+    else:
+        history.append({"role": "user", "content": nudge})
+    # Ollama wants alternating turns to start with a user message.
+    while history and history[0]["role"] != "user":
+        history.pop(0)
+
+    messages = [{"role": h["role"], "content": [{"type": "text", "text": h["content"]}]} for h in history]
+    created = []
+    repeat_retried = False
+    tools_called = []
+    if user_text:
+        created.append(_coach_add_message(person, "user", user_text))
+
+    for _ in range(6):
+        tools = COACH_INTAKE_TOOLS if prof["status"] == "intake" else COACH_ACTIVE_TOOLS
+        system = _coach_system_prompt(person, prof, today)
+        resp = _coach_chat(messages, system=system, tools=tools, timeout=180)
+        content = resp.get("content", [])
+        text = "\n".join(b["text"] for b in content if b.get("type") == "text").strip()
+        text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+        tool_uses = [b for b in content if b.get("type") == "tool_use"]
+        if not tool_uses:
+            # Repeat guard: qwen3:8b answered "I'm at City Market with 30 minutes"
+            # with its previous suggestion word for word. One retry, told so.
+            prev_texts = [h["content"] for h in history if h["role"] == "assistant"][-2:]
+            if text and not repeat_retried and any(
+                    difflib.SequenceMatcher(None, text.lower(), p.lower()).ratio() > 0.6 for p in prev_texts):
+                repeat_retried = True
+                messages.append({"role": "assistant", "content": content})
+                messages.append({"role": "user", "content": [{"type": "text", "text":
+                    "(App note: that reply repeats what you already said. Re-read the client's last "
+                    "message and give a genuinely different answer that fits what they just told you.)"}]})
+                continue
+            if (prof["status"] == "active" and user_text and not any(tu_name == "remember" for tu_name in tools_called)
+                    and re.search(r"\b(i'll|i will|let me) (make a )?(note|remember)|\bnoted\b", text or "", re.I)):
+                prof["profile"]["notes"] = (prof["profile"]["notes"] + [f"{today}: {user_text[:300]}"])[-40:]
+                _coach_save(person, prof["status"], prof["profile"])
+            created.append(_coach_add_message(person, "assistant", text or "Sorry, I lost my train of thought -- say that again?"))
+            return created
+        tools_called.extend(tu.get("name") for tu in tool_uses)
+        messages.append({"role": "assistant", "content": content})
+        results = []
+        for tu in tool_uses:
+            name, inp = tu.get("name"), tu.get("input") or {}
+            result = "ok"
+            if name == "record_intake":
+                result = _coach_apply_record(person, prof, inp)
+            elif name == "finish_intake":
+                p = prof["profile"]
+                left = [k for k in INTAKE_TOPIC_KEYS if not p["answers"].get(k)]
+                if not p.get("sex"):
+                    left.append("sex")
+                if not p.get("goal_weight_lb"):
+                    left.append("goal weight")
+                if left:
+                    result = f"Not finished yet -- still need: {', '.join(left)}. Ask about those first."
+                else:
+                    p["client_summary"] = (inp.get("client_summary") or "").strip()[:1200]
+                    p["focus_areas"] = [str(f).strip()[:200] for f in (inp.get("focus_areas") or [])][:3]
+                    p["pace"] = inp.get("pace") if inp.get("pace") in ("gentle", "steady", "aggressive") else "steady"
+                    targets, err = _coach_compute_targets(person, prof)
+                    prof["status"] = "active"
+                    prof["completed_date"] = today
+                    _coach_save(person, "active", p, completed=today)
+                    if targets:
+                        created.append(_coach_add_message(person, "assistant", text, "targets", targets))
+                        text = ""
+                        result = ("Intake complete. The app calculated targets and is showing them to the client "
+                                  "with an Apply button. In one or two sentences, tell them to look them over and "
+                                  "tap Apply if they look right, and say what you'll work on first. Don't repeat the numbers.")
+                    else:
+                        result = f"Intake complete, but targets couldn't be calculated ({err}). Tell them what's missing."
+            elif name == "remember":
+                note = (inp.get("note") or "").strip()[:300]
+                if note:
+                    prof["profile"]["notes"] = (prof["profile"]["notes"] + [f"{today}: {note}"])[-40:]
+                    _coach_save(person, prof["status"], prof["profile"])
+                result = "Noted."
+            elif name == "get_progress":
+                result = _coach_progress_text(person, inp.get("days", 30), today)
+            elif name == "get_food_log":
+                result = _coach_food_log_text(person, inp.get("start_date", today), inp.get("end_date", today))
+            elif name == "log_food":
+                desc = (inp.get("description") or "").strip()
+                meal = inp.get("meal") if inp.get("meal") in MEALS else "snack"
+                date = inp.get("date") if re.match(r"^\d{4}-\d{2}-\d{2}$", str(inp.get("date") or "")) else today
+                mid, items, unresolved = _coach_make_log_card(person, text, desc, meal, date)
+                if mid:
+                    created.append(mid)
+                    total = sum(_coach_item_totals(i)["calories"] for i in items)
+                    text = ""
+                    result = (f"Card shown for {meal} on {date}: " + "; ".join(
+                        f"{i['name']} ({i.get('portion_note','')}) {_coach_item_totals(i)['calories']:.0f} kcal" for i in items)
+                        + f". Total {total:.0f} kcal." + (f" Couldn't find: {', '.join(unresolved)}." if unresolved else "")
+                        + " NOTHING IS LOGGED YET: they have to check the card and tap Log. Reply in one short "
+                        "sentence asking them to check it; don't comment on the numbers.")
+                else:
+                    result = f"Couldn't find nutrition data for that ({desc}). Ask them to describe it differently or use Search on the Today tab."
+            else:
+                result = f"Unknown tool {name}."
+            results.append({"type": "tool_result", "tool_use_id": tu.get("id"), "content": result})
+        if text:
+            created.append(_coach_add_message(person, "assistant", text))
+            # It already said its piece and only filed notes -- another model
+            # round would just repeat itself (and costs ~10-30s on CPU).
+            if all(tu.get("name") in ("record_intake", "remember") for tu in tool_uses):
+                return created
+        messages.append({"role": "user", "content": results})
+    created.append(_coach_add_message(person, "assistant", "I got a bit tangled up there -- can you say that again?"))
+    return created
+
+
+def _coach_weekly_review_text(person, prof, today):
+    stats = _coach_progress_text(person, 7, today)
+    file_text = _coach_file_text(person, prof)
+    prompt = (
+        f"You are {COACH_NAME}, {displayname(person)}'s nutrition coach. Write their Sunday weekly check-in: "
+        "ONE plain-text paragraph of 3-5 short sentences, speaking directly to them, warm and direct. "
+        "No labels, headings, bullet points or markdown. Only call something a win if the numbers "
+        "below show it against their target. If fewer than 4 days had food logged, the food averages "
+        "are incomplete: don't praise or criticize them, just make logging the one thing to do. "
+        "Cover: the honest headline from the numbers, one real win if there is one, and ONE specific thing "
+        "to do this week tied to their focus areas. If food logging was sparse, say that comes first. If "
+        "the weight trend is flat, say so plainly and why that's likely. Use ONLY numbers that appear below. "
+        "No medication or medical advice.\n\n"
+        f"CLIENT FILE:\n{file_text}\n\nTHIS WEEK:\n{stats}"
+    )
+    resp = _coach_chat([{"role": "user", "content": [{"type": "text", "text": prompt}]}], timeout=180)
+    text = "\n".join(b["text"] for b in resp.get("content", []) if b.get("type") == "text")
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
+    text = re.sub(r"\*\*|^#+\s*|^\s*(notification|chat|action|headline|win)\s*:\s*", "", text, flags=re.I | re.M)
+    return re.sub(r"\s*\n\s*", " ", text).strip()
+
+
+def _coach_checkin(person, kind, today, force=False, record=True):
+    """Builds (and records in the chat) a check-in; returns {"title","text"} or
+    None when there's nothing worth sending. The cron script on the host does
+    the actual ntfy push, so this stays testable with dry=1."""
+    prof = _coach_load(person) or {"status": "intake", "profile": {"answers": {}, "notes": []}}
+    conn = get_db()
+    done = conn.execute("SELECT 1 FROM coach_checkins WHERE person=? AND kind=? AND date=?",
+                        (person, kind, today)).fetchone()
+    conn.close()
+    if done and not force:
+        return None
+    if prof["status"] == "intake":
+        if kind != "evening" or prof["profile"]["answers"]:
+            return None
+        since = (datetime.date.fromisoformat(today) - datetime.timedelta(days=3)).isoformat()
+        conn = get_db()
+        recent_invite = conn.execute("SELECT 1 FROM coach_checkins WHERE person=? AND kind='evening' AND date>?",
+                                     (person, since)).fetchone()
+        conn.close()
+        if recent_invite and not force:
+            return None
+        title, text = "Coach", "Your coach is ready when you are. Tap here to start your intake -- about 10 minutes, and then we get to work."
+    elif kind == "evening":
+        goals = _coach_goals(person)
+        conn = get_db()
+        t = conn.execute("SELECT COUNT(*) n, COALESCE(SUM(calories),0) cal, COALESCE(SUM(protein),0) pro FROM diary_entries "
+                         "WHERE person=? AND date=?", (person, today)).fetchone()
+        conn.close()
+        if t["n"] == 0:
+            title, text = "Coach", ("Nothing logged today yet. Just tell me what you ate -- "
+                                    "\"bagel with cream cheese, salad for lunch\" is enough, I'll look it up.")
+        elif goals.get("protein") and t["pro"] < goals["protein"] * 0.5:
+            title, text = "Coach", (f"You're at {t['cal']:.0f} kcal and {t['pro']:.0f}g protein today "
+                                    f"(target {goals['protein']:.0f}g). If you're still eating tonight, make it protein. "
+                                    "Anything not logged yet?")
+        else:
+            return None
+    elif kind == "weekly":
+        try:
+            text = _coach_weekly_review_text(person, prof, today)
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+            text = ""
+        if not text:
+            text = "Weekly check-in: here are your real numbers for the week.\n" + _coach_progress_text(person, 7, today)
+        title = "Coach: your week"
+    else:
+        return None
+    if not record:
+        return {"title": title, "text": text}
+    _coach_add_message(person, "assistant", text, "checkin", {"kind": kind})
+    conn = get_db()
+    conn.execute("INSERT OR IGNORE INTO coach_checkins(person, kind, date) VALUES (?,?,?)", (person, kind, today))
+    conn.commit()
+    conn.close()
+    return {"title": title, "text": text}
+
+
+class CoachHandlers:
+    """Mixed into Handler -- kept together so the coach is one readable unit."""
+
+    def _coach_person(self, src):
+        v = src.get("person") or ""
+        return safe_name(v[0] if isinstance(v, list) and v else v if isinstance(v, str) else "")
+
+    def h_get_coach(self, qs):
+        person = self._coach_person(qs)
+        if not person:
+            return self._error("invalid person")
+        prof = _coach_load(person)
+        p = prof["profile"] if prof else {"answers": {}, "notes": []}
+        self._json({
+            "status": prof["status"] if prof else "new",
+            "ai_configured": bool(OLLAMA_URL),
+            "intake_done": [k for k in INTAKE_TOPIC_KEYS if p["answers"].get(k)],
+            "intake_total": len(INTAKE_TOPIC_KEYS),
+            "summary": p.get("client_summary"), "focus_areas": p.get("focus_areas") or [],
+            "messages": _coach_messages(person),
+        })
+
+    def h_post_coach_chat(self, body):
+        person = self._coach_person(body)
+        text = (body.get("text") or "").strip()[:2000]
+        today = body.get("client_date") or datetime.date.today().isoformat()
+        if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", today):
+            return self._error("invalid payload")
+        if not OLLAMA_URL:
+            return self._error("local AI isn't configured on this server", 501)
+        prof = _coach_load(person)
+        if not prof:
+            _coach_save(person, "intake", {"answers": {}, "notes": []}, started=today)
+            prof = _coach_load(person)
+        try:
+            hour = body.get("client_hour")
+            _coach_run_turn(person, prof, today, text, int(hour) if isinstance(hour, (int, float)) else None)
+        except urllib.error.HTTPError as e:
+            return self._error(f"local AI error: {e.read().decode()[:300]}", 502)
+        except (urllib.error.URLError, TimeoutError) as e:
+            return self._error(f"Couldn't reach the local AI (is your Ollama host reachable?): {e}", 502)
+        self.h_get_coach({"person": [person]})
+
+    def _coach_card(self, person, message_id, kind):
+        conn = get_db()
+        row = conn.execute("SELECT id, payload FROM coach_messages WHERE id=? AND person=? AND kind=?",
+                           (message_id, person, kind)).fetchone()
+        conn.close()
+        return json.loads(row["payload"]) if row and row["payload"] else None
+
+    def _coach_set_card(self, person, message_id, payload):
+        conn = get_db()
+        conn.execute("UPDATE coach_messages SET payload=? WHERE id=? AND person=?",
+                     (json.dumps(payload), message_id, person))
+        conn.commit()
+        conn.close()
+
+    def h_post_coach_log(self, body):
+        person = self._coach_person(body)
+        mid = int(num(body.get("message_id"), 0))
+        card = self._coach_card(person, mid, "log_proposal") if person else None
+        if not card:
+            return self._error("card not found", 404)
+        if card.get("status") == "logged":
+            return self._error("already logged")
+        meal = body.get("meal") if body.get("meal") in MEALS else card["meal"]
+        date = body.get("date") if re.match(r"^\d{4}-\d{2}-\d{2}$", str(body.get("date") or "")) else card["date"]
+        include = body.get("include")
+        idxs = [i for i in range(len(card["items"])) if include is None or i in include]
+        conn = get_db()
+        for i in idxs:
+            it = card["items"][i]
+            servings = num(body.get("servings", {}).get(str(i)), it.get("servings_logged", 1)) if isinstance(body.get("servings"), dict) else num(it.get("servings_logged"), 1)
+            it = dict(it, servings_logged=servings)
+            tot = _coach_item_totals(it)
+            conn.execute(
+                "INSERT INTO diary_entries(person, date, meal, name, brand, serving_qty, serving_unit, servings_logged, "
+                f"calories, protein, carbs, fat, {', '.join(NUTRIENT_COLS)}, source) "
+                f"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,{','.join('?' * len(NUTRIENT_COLS))},?)",
+                (person, date, meal, it["name"], it.get("brand"), num(it.get("serving_qty"), 1),
+                 it.get("serving_unit") or "serving", servings, tot["calories"], tot["protein"], tot["carbs"], tot["fat"])
+                + tuple(tot[c] for c in NUTRIENT_COLS) + (it.get("source") or "coach",),
+            )
+        conn.commit()
+        conn.close()
+        card.update(status="logged", meal=meal, date=date, logged_items=idxs)
+        self._coach_set_card(person, mid, card)
+        self._json({"ok": True, "logged": len(idxs)})
+
+    def h_post_coach_apply_targets(self, body):
+        person = self._coach_person(body)
+        mid = int(num(body.get("message_id"), 0))
+        card = self._coach_card(person, mid, "targets") if person else None
+        if not card:
+            return self._error("card not found", 404)
+        goals = _coach_goals(person)
+        old_cal = goals.get("calories") or 0
+        conn = get_db()
+        conn.execute("INSERT OR IGNORE INTO goals(person) VALUES (?)", (person,))
+        conn.execute("UPDATE goals SET calories=?, protein=?, carbs=?, fat=?, sodium=? WHERE person=?",
+                     (card["calories"], card["protein"], card["carbs"], card["fat"], card["sodium"], person))
+        # keep any per-meal calorie split proportional to the new total
+        splits = {m: goals.get(f"{m}_cal") for m in MEALS if goals.get(f"{m}_cal")}
+        if splits and old_cal:
+            ratio = card["calories"] / old_cal
+            for m, v in splits.items():
+                conn.execute(f"UPDATE goals SET {m}_cal=? WHERE person=?", (round(v * ratio / 10) * 10, person))
+        conn.commit()
+        conn.close()
+        card["status"] = "applied"
+        self._coach_set_card(person, mid, card)
+        self._json({"ok": True})
+
+    def h_post_coach_dismiss(self, body):
+        person = self._coach_person(body)
+        mid = int(num(body.get("message_id"), 0))
+        conn = get_db()
+        row = conn.execute("SELECT kind, payload FROM coach_messages WHERE id=? AND person=?", (mid, person)).fetchone()
+        conn.close()
+        if not row or not row["payload"] or row["kind"] not in ("log_proposal", "targets"):
+            return self._error("card not found", 404)
+        card = json.loads(row["payload"])
+        if card.get("status") == "pending":
+            card["status"] = "dismissed"
+            self._coach_set_card(person, mid, card)
+        self._json({"ok": True})
+
+    def h_post_coach_reset(self, body):
+        person = self._coach_person(body)
+        if not person:
+            return self._error("invalid person")
+        prof = _coach_load(person)
+        notes = prof["profile"]["notes"] if prof else []
+        _coach_save(person, "intake", {"answers": {}, "notes": notes})
+        _coach_add_message(person, "user", "(I'd like to redo my intake from the start.)")
+        self._json({"ok": True})
+
+    def h_post_coach_checkin(self, body):
+        person = self._coach_person(body)
+        kind = body.get("kind")
+        today = body.get("client_date") or datetime.date.today().isoformat()
+        if not person or kind not in ("evening", "weekly") or not re.match(r"^\d{4}-\d{2}-\d{2}$", today):
+            return self._error("invalid payload")
+        res = _coach_checkin(person, kind, today, force=bool(body.get("force")), record=not body.get("dry"))
+        self._json(res or {"skip": True})
+
+# ---- nutrition-label photos (added 2026-11-10) ----
+# The vision model only TRANSCRIBES the printed panel; the app does every
+# comparison (per-meal budget, servings-per-container math, a calories-vs-
+# macros sanity check that catches misreads), and the person confirms the
+# numbers on a card before anything is logged.
+LABEL_FIELDS = {
+    "product_name": "string", "serving_size": "string", "servings_per_container": "number",
+    "calories": "number", "total_fat_g": "number", "saturated_fat_g": "number", "trans_fat_g": "number",
+    "cholesterol_mg": "number", "sodium_mg": "number", "total_carbs_g": "number", "fiber_g": "number",
+    "total_sugars_g": "number", "added_sugars_g": "number", "protein_g": "number",
+    "calories_per_container": "number",
+}
+# Nutrient fields that get rescaled if the model copied the per-container column.
+LABEL_NUTRIENTS = [k for k, t in LABEL_FIELDS.items()
+                   if t == "number" and k not in ("servings_per_container", "calories_per_container")]
+LABEL_FILE_RE = re.compile(r"^coachlabel_[A-Za-z0-9_-]{1,40}_[0-9a-f]{12}\.jpg$")
+
+
+def _coach_read_label(image_b64, timeout=240):
+    schema = {"type": "object", "properties": {k: {"type": [t, "null"]} for k, t in LABEL_FIELDS.items()},
+              "required": list(LABEL_FIELDS)}
+    prompt = (
+        "This photo should show a food package's Nutrition Facts label. Transcribe it exactly as printed, "
+        "PER SERVING, as JSON with these keys: " + ", ".join(LABEL_FIELDS) + ". "
+        "product_name: the product name if visible on the package, else null. serving_size: as printed, "
+        "e.g. '1 sandwich (198g)'. Many labels print TWO columns, 'Per serving' and 'Per container' "
+        "(or 'Per package'): every nutrient value MUST come from the Per serving column, never the "
+        "per-container one. calories_per_container: the calories number in the Per container column if the "
+        "label has one, else null. Numbers only, no units. Use null for anything you cannot clearly read -- "
+        "never guess. If there is no nutrition label in the photo, return all nulls."
+    )
+    body = {"model": OLLAMA_VISION_MODEL, "stream": False, "think": False, "format": schema,
+            "options": {"temperature": 0},
+            "messages": [{"role": "user", "content": prompt, "images": [image_b64]}]}
+    req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=json.dumps(body).encode(), method="POST",
+                                  headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read())
+    raw = (data.get("message") or {}).get("content") or "{}"
+    try:
+        out = json.loads(raw)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", raw, re.S)
+        out = json.loads(m.group()) if m else {}
+    label = {}
+    for k, t in LABEL_FIELDS.items():
+        v = out.get(k)
+        if t == "number":
+            v = num(v, None) if v is not None else None
+            if v is not None and (v < 0 or v > 5000):
+                v = None
+        else:
+            v = (str(v).strip()[:120] or None) if v else None
+        label[k] = v
+    # Guard: on dual-column labels the model sometimes copies the per-container
+    # column as "per serving" (2026-11-11: a 3-serving wrap logged at 3x 1140 kcal).
+    # If per-serving calories equal the container total, rescale everything.
+    spc, cal, cpc = label.get("servings_per_container"), label.get("calories"), label.get("calories_per_container")
+    label["rescaled_from_container"] = False
+    if spc and spc > 1.05 and cal and cpc and abs(cal - cpc) <= max(5, 0.03 * cpc):
+        for k in LABEL_NUTRIENTS:
+            if label.get(k) is not None:
+                label[k] = round(label[k] / spc, 1)
+        label["rescaled_from_container"] = True
+    return label
+
+
+def _coach_label_checks(label, servings, goals):
+    """App-side verdict lines, as (level, text) with level ok|warn|info."""
+    checks = []
+    mb = _coach_meal_budget(goals) or {}
+    s = servings
+    def tot(k):
+        v = label.get(k)
+        return None if v is None else v * s
+    if label.get("rescaled_from_container"):
+        checks.append(("warn", "The photo read the per-container column, so I divided by the servings per "
+                               "container. Check these against the label's Per serving column."))
+    spc = label.get("servings_per_container")
+    if spc and spc > 1.05:
+        whole = f"{label['calories'] * spc:.0f} kcal" if label.get("calories") is not None else "more than one serving"
+        checks.append(("warn" if s < spc - 0.05 else "info",
+                       f"The package is {spc:g} servings. The whole thing is {whole}."
+                       + (" The card below counts the whole package." if abs(s - spc) < 0.05 else "")))
+    cal = tot("calories")
+    if cal is not None and mb.get("calories"):
+        checks.append(("ok" if cal <= mb["calories"] * 1.1 else "warn",
+                       f"{cal:.0f} kcal against your ~{mb['calories']} kcal meal budget."))
+    p = tot("protein_g")
+    if p is not None and mb.get("protein"):
+        checks.append(("ok" if p >= mb["protein"] * 0.7 else "warn",
+                       f"{p:.0f}g protein (aim for {mb['protein']}g+ per meal)."))
+    c = tot("total_carbs_g")
+    if c is not None and mb.get("carbs"):
+        fiber = tot("fiber_g")
+        checks.append(("ok" if c <= mb["carbs"] * 1.1 else "warn",
+                       f"{c:.0f}g carbs (meal budget about {mb['carbs']}g)" + (f", {fiber:.0f}g fiber." if fiber is not None else ".")))
+    na = tot("sodium_mg")
+    if na is not None:
+        limit = min(goals.get("sodium") or 2300, 2300)
+        checks.append(("ok" if na <= mb.get("sodium", 760) * 1.1 else "warn",
+                       f"{na:.0f}mg sodium, {100 * na / limit:.0f}% of your daily {limit:.0f}mg."))
+    added = tot("added_sugars_g")
+    if added is not None and added >= 10:
+        checks.append(("warn", f"{added:.0f}g added sugar."))
+    # misread guard: printed calories should be close to 4P + 4C + 9F
+    if all(label.get(k) is not None for k in ("calories", "protein_g", "total_carbs_g", "total_fat_g")) and label["calories"] > 20:
+        est = 4 * label["protein_g"] + 4 * label["total_carbs_g"] + 9 * label["total_fat_g"]
+        if abs(est - label["calories"]) / label["calories"] > 0.25:
+            checks.append(("warn", "These numbers don't quite add up, so the photo may have been misread. "
+                                   "Check them against the label before logging."))
+    return checks
+
+
+def _coach_label_summary(p):
+    lb = p.get("label") or {}
+    parts = [f"{lb.get('product_name') or 'unnamed product'}, serving {lb.get('serving_size') or '?'}, "
+             f"{lb.get('servings_per_container') or '?'} servings per container; per serving:"]
+    for k, unit in (("calories", " kcal"), ("protein_g", "g protein"), ("total_carbs_g", "g carbs"),
+                    ("fiber_g", "g fiber"), ("total_fat_g", "g fat"), ("sodium_mg", "mg sodium"),
+                    ("added_sugars_g", "g added sugar")):
+        if lb.get(k) is not None:
+            parts.append(f"{lb[k]:g}{unit}")
+    checks = "; ".join(t for _, t in p.get("checks", []))
+    return " ".join(parts) + (f". App checks: {checks}" if checks else ".")
+
+
+def _coach_label_comment(person, prof, today, card, note):
+    who = displayname(person)
+    system = (
+        f"You are {COACH_NAME}, {who}'s nutrition coach. They just snapped a nutrition label "
+        "and the app read it and checked it. In 2-3 short plain-text sentences: say whether it's a "
+        "good pick for them right now and why, using ONLY the numbers given, and if it isn't, name "
+        "a better kind of thing to grab instead or what to pair it with. No markdown.\n\n"
+        f"CLIENT FILE:\n{_coach_file_text(person, prof)}\n\n{COACH_RULES}"
+    )
+    msg = f"Label: {_coach_label_summary(card)}" + (f"\nThey said: {note}" if note else "")
+    resp = _coach_chat([{"role": "user", "content": [{"type": "text", "text": msg}]}], system=system, timeout=180)
+    text = "\n".join(b["text"] for b in resp.get("content", []) if b.get("type") == "text")
+    return re.sub(r"<think>.*?</think>|\*\*", "", text, flags=re.S).strip()
+
+
+class CoachLabelHandlers:
+    def h_post_coach_label(self, body):
+        person = safe_name(body.get("person", ""))
+        today = body.get("client_date") or datetime.date.today().isoformat()
+        note = (body.get("note") or "").strip()[:500]
+        if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", today):
+            return self._error("invalid payload")
+        if not OLLAMA_URL:
+            return self._error("local AI isn't configured on this server", 501)
+        try:
+            raw = base64.b64decode(body.get("image_base64", ""), validate=True)
+        except (binascii.Error, ValueError):
+            return self._error("invalid image data")
+        if not raw or len(raw) > MAX_PHOTO_BYTES:
+            return self._error("image too large")
+        filename = f"coachlabel_{person}_{uuid.uuid4().hex[:12]}.jpg"
+        with open(os.path.join(PHOTOS_DIR, filename), "wb") as f:
+            f.write(raw)
+        prof = _coach_load(person) or {"status": "intake", "profile": {"answers": {}, "notes": []}}
+        try:
+            label = _coach_read_label(base64.b64encode(raw).decode())
+        except urllib.error.HTTPError as e:
+            return self._error(f"local AI error: {e.read().decode()[:300]}", 502)
+        except (urllib.error.URLError, TimeoutError) as e:
+            return self._error(f"Couldn't reach the local AI (is your Ollama host reachable?): {e}", 502)
+
+        _coach_add_message(person, "user", note or "Can you check this label?", "chat", {"image": filename})
+        if label.get("calories") is None:
+            _coach_add_message(person, "assistant",
+                               "I couldn't read a Nutrition Facts panel in that photo. Try again with the label "
+                               "flat, filling most of the frame, in good light and without glare.")
+            return self.h_get_coach({"person": [person]})
+
+        goals = _coach_goals(person)
+        spc = label.get("servings_per_container")
+        servings = spc if spc and 1.05 < spc <= 3 else 1  # a 2-serving deli sandwich gets eaten whole
+        item = {k: 0 for k in ["calories", "protein", "carbs", "fat"] + NUTRIENT_COLS}
+        item.update(
+            name=label.get("product_name") or "Food from label photo", brand=None, serving_qty=1,
+            serving_unit=(label.get("serving_size") or "serving")[:60], servings_logged=servings, source="label",
+            calories=label["calories"], protein=label.get("protein_g") or 0, carbs=label.get("total_carbs_g") or 0,
+            fat=label.get("total_fat_g") or 0, sodium=label.get("sodium_mg") or 0, sugar=label.get("total_sugars_g") or 0,
+            fiber=label.get("fiber_g") or 0, cholesterol=label.get("cholesterol_mg") or 0,
+            saturated_fat=label.get("saturated_fat_g") or 0, trans_fat=label.get("trans_fat_g") or 0,
+            portion_note="from your label photo" + (f", whole package ({servings:g} servings)" if servings > 1 else ""),
+        )
+        hour = body.get("client_hour")
+        card = {"meal": _coach_guess_meal(note, int(hour) if isinstance(hour, (int, float)) else None),
+                "date": today, "items": [item], "unresolved": [], "status": "pending",
+                "label": label, "image": filename, "checks": _coach_label_checks(label, servings, goals),
+                "description": "label photo"}
+        try:
+            comment = _coach_label_comment(person, prof, today, card, note)
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+            comment = ""
+        _coach_add_message(person, "assistant", comment, "log_proposal", card)
+        self.h_get_coach({"person": [person]})
+
+    def h_get_coach_photo(self, qs):
+        person = safe_name((qs.get("person") or [""])[0])
+        name = (qs.get("file") or [""])[0]
+        if not person or not LABEL_FILE_RE.match(name) or not name.startswith(f"coachlabel_{person}_"):
+            self.send_response(404)
+            self.end_headers()
+            return
+        self._file(os.path.join(PHOTOS_DIR, name), "image/jpeg")
+
+
+class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
@@ -1153,6 +2523,10 @@ class Handler(BaseHTTPRequestHandler):
             self.h_get_health_synopsis(qs)
         elif path == "/api/workout-suggestion":
             self.h_get_workout_suggestion(qs)
+        elif path == "/api/coach":
+            self.h_get_coach(qs)
+        elif path == "/api/coach/photo":
+            self.h_get_coach_photo(qs)
         elif path == "/api/badges":
             self.h_get_badges(qs)
         elif path == "/api/food-search":
@@ -1202,6 +2576,20 @@ class Handler(BaseHTTPRequestHandler):
             self.h_post_shopping_list_add_item(body)
         elif path == "/api/wizard-ai-ideas":
             self.h_post_wizard_ai_ideas(body)
+        elif path == "/api/coach/chat":
+            self.h_post_coach_chat(body)
+        elif path == "/api/coach/label":
+            self.h_post_coach_label(body)
+        elif path == "/api/coach/log":
+            self.h_post_coach_log(body)
+        elif path == "/api/coach/apply-targets":
+            self.h_post_coach_apply_targets(body)
+        elif path == "/api/coach/dismiss":
+            self.h_post_coach_dismiss(body)
+        elif path == "/api/coach/reset":
+            self.h_post_coach_reset(body)
+        elif path == "/api/coach/checkin":
+            self.h_post_coach_checkin(body)
         elif path == "/api/plan/chat":
             self.h_post_plan_chat(body)
         elif path == "/api/parse-meal-text":
@@ -1834,10 +3222,9 @@ class Handler(BaseHTTPRequestHandler):
             if parts:
                 goals_txt = f"Their daily targets: {', '.join(parts)}."
 
-        # Use the client's local date, not the server's -- a container's clock is
-        # typically UTC, which would silently point "today" at tomorrow every evening
-        # in a west-of-UTC timezone, same bug already fixed client-side for the rest
-        # of this app (see localDateStr()).
+        # Use the client's local date, not the server's -- the container clock is
+        # UTC, which would silently point "today" at tomorrow every evening in US timezones, same
+        # bug already fixed client-side for the rest of this app (see localDateStr()).
         today = body.get("client_date") or "an unspecified date"
         system = (
             f"You are a friendly, knowledgeable meal-planning assistant inside {person}'s "

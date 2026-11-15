@@ -175,6 +175,46 @@
   .recap-tile .rl{font-size:0.74rem; color:var(--muted); text-transform:uppercase; letter-spacing:.02em; margin-top:2px}
   .recap-tile .rdelta{font-size:0.76rem; font-weight:600}
   .streak-note{margin-top:12px; color:var(--muted); font-size:0.85rem}
+  /* ---- coach ---- */
+  .coach-head{display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:10px}
+  .coach-title{font-size:1.15rem; font-weight:700}
+  .coach-sub{color:var(--muted); font-size:0.85rem; margin-top:2px}
+  .coach-small{padding:6px 10px; font-size:0.8rem}
+  .coach-progress{height:6px; background:var(--panel2); border-radius:3px; overflow:hidden; margin-bottom:12px}
+  .coach-progress > div{height:100%; background:var(--accent2); width:0; transition:width .4s}
+  .coach-messages{max-height:62vh; min-height:200px; overflow-y:auto; padding:4px 2px 8px; margin-bottom:10px}
+  .coach-messages .chat-msg{max-width:88%}
+  .chat-msg.checkin{border-left:3px solid var(--accent2)}
+  .chat-msg .tag{display:block; font-size:0.7rem; font-weight:700; text-transform:uppercase; color:var(--accent2); margin-bottom:4px}
+  .chat-msg.thinking{color:var(--muted); font-style:italic}
+  .coach-cardbox{background:var(--panel2); border:1px solid var(--border); border-radius:12px; padding:12px; margin:0 0 10px; max-width:94%}
+  .coach-cardbox .cb-title{font-weight:700; font-size:0.9rem; margin-bottom:8px}
+  .coach-cardbox.done{opacity:0.7}
+  .coach-item{display:grid; grid-template-columns:22px 1fr 64px 62px; gap:8px; align-items:center; padding:6px 0; border-bottom:1px solid var(--border); font-size:0.88rem}
+  .coach-item .meta{font-size:0.75rem; color:var(--muted)}
+  .coach-item input[type=number]{width:100%; padding:4px 6px}
+  .coach-item .kcal{text-align:right; font-weight:600}
+  .coach-card-row{display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px}
+  .coach-card-row select, .coach-card-row input{width:auto; padding:6px 8px}
+  .coach-total{margin-left:auto; font-weight:700}
+  .coach-targets{display:grid; grid-template-columns:1fr auto auto; gap:4px 14px; font-size:0.9rem; margin-bottom:8px}
+  .coach-targets .h{color:var(--muted); font-size:0.75rem; text-transform:uppercase; font-weight:700}
+  .coach-targets .old{color:var(--muted); text-align:right}
+  .coach-targets .new{font-weight:700; text-align:right}
+  .coach-why{margin:6px 0 0 18px; padding:0; color:var(--muted); font-size:0.83rem}
+  .coach-why li{margin-bottom:3px}
+  .coach-input-row{display:flex; gap:8px; align-items:flex-end}
+  .coach-input-row textarea{flex:1; resize:none; min-height:42px; max-height:140px; font:inherit; padding:10px 12px; border-radius:10px; border:1px solid var(--border); background:var(--panel2); color:var(--text)}
+  .coach-hint{color:var(--muted); font-size:0.75rem; margin-top:8px}
+  .coach-status{font-size:0.85rem; color:var(--accent2); font-weight:600}
+  .coach-cam{padding:9px 12px; font-size:1.1rem; line-height:1}
+  .coach-thumb{display:block; max-width:180px; max-height:180px; border-radius:10px; margin-top:6px; cursor:zoom-in}
+  .coach-checks{list-style:none; margin:4px 0 8px; padding:0; font-size:0.85rem}
+  .coach-checks li{padding:3px 0 3px 22px; position:relative}
+  .coach-checks li::before{position:absolute; left:0; font-weight:700}
+  .coach-checks li.ok::before{content:'✓'; color:var(--accent2)}
+  .coach-checks li.warn::before{content:'!'; color:var(--warn); left:5px}
+  .coach-checks li.info::before{content:'i'; color:var(--accent); left:5px}
 </style>
 </head>
 <body>
@@ -193,6 +233,7 @@
 
   <div class="navtabs">
     <div class="navtab active" data-view="home">Home</div>
+    <div class="navtab" data-view="coach">Coach</div>
     <div class="navtab" data-view="today">Today</div>
     <div class="navtab" data-view="plan">Plan</div>
     <div class="navtab" data-view="workout">Workout</div>
@@ -213,6 +254,7 @@
       <div class="quick-card" data-action="log-exercise"><div class="icon">🏃</div><div class="label">Log exercise</div></div>
       <div class="quick-card" data-action="trends"><div class="icon">📈</div><div class="label">Trends</div></div>
       <div class="quick-card" data-action="goals"><div class="icon">🎯</div><div class="label">Goals</div></div>
+      <div class="quick-card" data-action="coach"><div class="icon">💬</div><div class="label">Coach</div></div>
     </div>
     <div class="card" id="homeRecapCard"></div>
     <div class="card" id="homeWeightCard">
@@ -222,6 +264,32 @@
     <div class="card" id="homeSynopsisCard"></div>
     <div class="card" id="homeWorkoutCard"></div>
     <div class="card" id="homeBadgesCard"></div>
+  </div>
+
+  <!-- COACH VIEW -->
+  <div id="view-coach" class="hidden">
+    <div class="card coach-card">
+      <div class="coach-head">
+        <div>
+          <div class="coach-title">Coach</div>
+          <div class="coach-sub" id="coachSub"></div>
+        </div>
+        <button class="secondary coach-small hidden" id="coachRedoBtn">Redo intake</button>
+      </div>
+      <div class="coach-progress hidden" id="coachProgress"><div id="coachProgressBar"></div></div>
+      <div id="coachMessages" class="coach-messages"></div>
+      <div id="coachStartWrap" class="hidden" style="text-align:center; padding:8px 0 4px">
+        <button id="coachStartBtn">Start my intake</button>
+        <div class="coach-hint">About 10 minutes. Your coach gets to know you first, then sets your targets.</div>
+      </div>
+      <div class="coach-input-row" id="coachInputRow">
+        <button class="secondary coach-cam" id="coachCamBtn" title="Snap a nutrition label">📷</button>
+        <input type="file" id="coachCamInput" accept="image/*" class="hidden">
+        <textarea id="coachInput" rows="1" placeholder="Tell your coach anything, or what you ate…"></textarea>
+        <button id="coachSendBtn">Send</button>
+      </div>
+      <div class="coach-hint">📷 Snap a nutrition label and your coach checks it against your targets. Runs on your own computer, so replies can take up to 30 seconds. Nothing is logged or changed until you tap a button.</div>
+    </div>
   </div>
 
   <!-- TODAY VIEW -->
@@ -937,7 +1005,10 @@ async function renderRecentFoods(){
 
 personSelect.addEventListener('change', async () => {
   if(personSelect.value === '__new__'){ showNewPersonInput(); }
-  else { newPersonWrap.style.display = 'none'; await switchPerson(personSelect.value); }
+  else {
+    newPersonWrap.style.display = 'none'; await switchPerson(personSelect.value);
+    if(!document.getElementById('view-coach').classList.contains('hidden')) renderCoach();
+  }
 });
 document.getElementById('newPersonConfirm').addEventListener('click', async () => {
   const name = newPersonName.value.trim().replace(/[^A-Za-z0-9_-]/g, '');
@@ -953,13 +1024,14 @@ document.getElementById('newPersonCancel').addEventListener('click', () => {
 });
 
 // ---------- nav ----------
-const NAV_VIEWS = ['home','today','plan','workout','weight','trends','goals','medical','sleep'];
+const NAV_VIEWS = ['home','coach','today','plan','workout','weight','trends','goals','medical','sleep'];
 function switchNav(view){
   document.querySelectorAll('.navtab').forEach(t => t.classList.toggle('active', t.dataset.view === view));
   NAV_VIEWS.forEach(v => {
     document.getElementById('view-'+v).classList.toggle('hidden', v !== view);
   });
   if(view === 'home') renderHome();
+  if(view === 'coach') renderCoach();
   if(view === 'plan') renderPlanWeek();
   if(view === 'workout') renderWorkoutWeek();
   if(view === 'goals') loadGoalsIntoForm();
@@ -989,6 +1061,7 @@ document.querySelectorAll('[data-action]').forEach(card => {
       case 'log-exercise': focusAfter('today', null, 'exerciseCard'); break;
       case 'trends': switchNav('trends'); break;
       case 'goals': switchNav('goals'); break;
+      case 'coach': switchNav('coach'); break;
     }
   });
 });
@@ -3616,7 +3689,255 @@ document.getElementById('sleepAdd').addEventListener('click', async () => {
 });
 
 // ================= boot =================
-loadPeople(localStorage.getItem(LAST_PERSON_KEY));
+
+// ---------- coach (nutritionist persona) ----------
+// Server owns the whole conversation (coach_messages), so it's the same chat
+// on the phone and the desktop. Cards are proposals: nothing hits the diary or
+// goals until a button here is tapped.
+let coachState = null;
+let coachBusy = false;
+const COACH_MEALS = ['breakfast','lunch','dinner','snack'];
+
+function coachEsc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function coachPost(path, body){
+  return api(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({person: currentPerson}, body))});
+}
+
+async function renderCoach(){
+  if(!currentPerson) return;
+  try{
+    coachState = await api('/api/coach?person=' + encodeURIComponent(currentPerson));
+  }catch(err){
+    document.getElementById('coachMessages').innerHTML = '<div class="empty">Couldn\'t load the coach: ' + coachEsc(err.message) + '</div>';
+    return;
+  }
+  drawCoach();
+}
+
+function drawCoach(thinkingText){
+  const st = coachState || {status:'new', messages:[]};
+  const sub = document.getElementById('coachSub');
+  const prog = document.getElementById('coachProgress');
+  const bar = document.getElementById('coachProgressBar');
+  const started = st.messages.length > 0;
+  if(st.status === 'active'){
+    sub.textContent = 'Your nutrition coach' + (st.focus_areas && st.focus_areas.length ? ' · Working on: ' + st.focus_areas[0] : '');
+    prog.classList.add('hidden');
+  } else {
+    const done = (st.intake_done || []).length, total = st.intake_total || 11;
+    sub.textContent = started ? `Getting to know you · ${done} of ${total} topics covered` : 'Your nutrition coach';
+    prog.classList.toggle('hidden', !started);
+    bar.style.width = Math.round(100 * done / total) + '%';
+  }
+  document.getElementById('coachRedoBtn').classList.toggle('hidden', st.status !== 'active');
+  document.getElementById('coachStartWrap').classList.toggle('hidden', started || !!thinkingText);
+  document.getElementById('coachInputRow').classList.toggle('hidden', !started && !thinkingText);
+
+  const host = document.getElementById('coachMessages');
+  const parts = [];
+  if(!started && !thinkingText){
+    parts.push('<div class="empty">Meet your coach. Before giving any advice, it runs an intake like a dietitian with a new client: your goals, health, a typical day of eating, drinks, snacking, schedule, activity and what you\'ve tried before. Then it works out your daily targets for you to approve.</div>');
+  }
+  st.messages.forEach(m => {
+    if(m.kind === 'log_proposal' || m.kind === 'targets'){
+      if(m.text) parts.push(`<div class="chat-msg assistant">${coachEsc(m.text)}</div>`);
+      parts.push(m.kind === 'targets' ? coachTargetsCard(m) : coachLogCard(m));
+      return;
+    }
+    if(!m.text || /^\(.*\)$/.test(m.text.trim()) && m.role === 'user') return; // internal nudges
+    if(m.kind === 'checkin'){
+      parts.push(`<div class="chat-msg assistant checkin"><span class="tag">${m.payload && m.payload.kind === 'weekly' ? 'Weekly check-in' : 'Check-in'}</span>${coachEsc(m.text)}</div>`);
+    } else {
+      const img = m.payload && m.payload.image ? `<img class="coach-thumb" src="${coachPhotoUrl(m.payload.image)}" alt="label photo" onclick="window.open(this.src)">` : '';
+      parts.push(`<div class="chat-msg ${m.role === 'user' ? 'user' : 'assistant'}">${coachEsc(m.text)}${img}</div>`);
+    }
+  });
+  if(thinkingText) parts.push(`<div class="chat-msg assistant thinking">${coachEsc(thinkingText)}</div>`);
+  host.innerHTML = parts.join('');
+  host.querySelectorAll('[data-coach-log]').forEach(el => wireCoachLogCard(el));
+  host.querySelectorAll('[data-coach-apply]').forEach(b => b.addEventListener('click', () => coachApplyTargets(+b.dataset.coachApply)));
+  host.querySelectorAll('[data-coach-dismiss]').forEach(b => b.addEventListener('click', () => coachDismiss(+b.dataset.coachDismiss)));
+  host.scrollTop = host.scrollHeight;
+}
+
+function coachPhotoUrl(file){ return `/api/coach/photo?person=${encodeURIComponent(currentPerson)}&file=${encodeURIComponent(file)}`; }
+function coachChecksHtml(p){
+  if(!p.checks || !p.checks.length) return '';
+  return '<ul class="coach-checks">' + p.checks.map(c => `<li class="${coachEsc(c[0])}">${coachEsc(c[1])}</li>`).join('') + '</ul>';
+}
+
+function coachItemKcal(it, servings){ return Math.round((it.calories || 0) * servings); }
+
+function coachLogCard(m){
+  const p = m.payload || {}, items = p.items || [];
+  const pending = p.status === 'pending';
+  if(!pending){
+    const label = p.status === 'logged' ? `✓ Logged to ${p.meal} (${p.date})` : 'Dismissed';
+    return `<div class="coach-cardbox done"><div class="cb-title">${coachEsc(items.map(i => i.name).join(', '))}</div>${coachChecksHtml(p)}<div class="coach-status">${label}</div></div>`;
+  }
+  const rows = items.map((it, i) => {
+    const sv = it.servings_logged || 1;
+    return `<div class="coach-item">
+      <input type="checkbox" data-i="${i}" checked>
+      <div>${coachEsc(it.name)}${it.brand ? ' <span class="meta">(' + coachEsc(it.brand) + ')</span>' : ''}
+        <div class="meta">${coachEsc(it.portion_note || '')} · per ${coachEsc(it.serving_qty)} ${coachEsc(it.serving_unit)}: ${Math.round(it.calories || 0)} kcal</div></div>
+      <input type="number" step="0.25" min="0" value="${sv}" data-sv="${i}" title="Servings">
+      <div class="kcal" data-kc="${i}">${coachItemKcal(it, sv)} kcal</div>
+    </div>`;
+  }).join('');
+  const unresolved = (p.unresolved || []).length
+    ? `<div class="meta" style="margin-top:6px; color:var(--warn)">Couldn't find: ${coachEsc(p.unresolved.join(', '))}. Add it from the Today tab.</div>` : '';
+  return `<div class="coach-cardbox" data-coach-log="${m.id}">
+    <div class="cb-title">${p.label ? 'Label check' : 'Log this?'}</div>
+    ${coachChecksHtml(p)}
+    ${rows}${unresolved}
+    <div class="coach-card-row">
+      <select data-meal>${COACH_MEALS.map(x => `<option value="${x}" ${x === p.meal ? 'selected' : ''}>${x[0].toUpperCase() + x.slice(1)}</option>`).join('')}</select>
+      <input type="date" data-date value="${coachEsc(p.date)}">
+      <span class="coach-total" data-total></span>
+    </div>
+    <div class="coach-card-row">
+      <button data-do-log>Log it</button>
+      <button class="secondary" data-coach-dismiss="${m.id}">Not now</button>
+    </div>
+  </div>`;
+}
+
+function wireCoachLogCard(el){
+  const id = +el.dataset.coachLog;
+  const msg = coachState.messages.find(m => m.id === id);
+  const items = (msg && msg.payload && msg.payload.items) || [];
+  const recalc = () => {
+    let total = 0;
+    items.forEach((it, i) => {
+      const sv = parseFloat(el.querySelector(`[data-sv="${i}"]`).value) || 0;
+      el.querySelector(`[data-kc="${i}"]`).textContent = coachItemKcal(it, sv) + ' kcal';
+      if(el.querySelector(`input[type=checkbox][data-i="${i}"]`).checked) total += coachItemKcal(it, sv);
+    });
+    el.querySelector('[data-total]').textContent = 'Total ' + total + ' kcal';
+  };
+  el.querySelectorAll('input').forEach(inp => inp.addEventListener('input', recalc));
+  recalc();
+  el.querySelector('[data-do-log]').addEventListener('click', async (ev) => {
+    const include = [], servings = {};
+    items.forEach((it, i) => {
+      if(el.querySelector(`input[type=checkbox][data-i="${i}"]`).checked) include.push(i);
+      servings[i] = parseFloat(el.querySelector(`[data-sv="${i}"]`).value) || 0;
+    });
+    if(!include.length){ toast('Nothing selected'); return; }
+    ev.target.disabled = true;
+    try{
+      await coachPost('/api/coach/log', {message_id: id, include, servings,
+        meal: el.querySelector('[data-meal]').value, date: el.querySelector('[data-date]').value});
+      toast('Logged');
+      await renderCoach();
+      refreshToday();
+    }catch(err){ toast(err.message); ev.target.disabled = false; }
+  });
+}
+
+function coachTargetsCard(m){
+  const p = m.payload || {}, old = p.old || {};
+  const row = (label, key, unit) => `<div>${label}</div><div class="old">${old[key] ? Math.round(old[key]) + unit : '—'}</div><div class="new">${Math.round(p[key])}${unit}</div>`;
+  const why = (p.why || []).map(w => `<li>${coachEsc(w)}</li>`).join('');
+  const done = p.status !== 'pending';
+  return `<div class="coach-cardbox ${done ? 'done' : ''}">
+    <div class="cb-title">Your new daily targets</div>
+    <div class="coach-targets">
+      <div class="h"></div><div class="h" style="text-align:right">Now</div><div class="h" style="text-align:right">New</div>
+      ${row('Calories','calories','')}${row('Protein','protein','g')}${row('Carbs','carbs','g')}${row('Fat','fat','g')}${row('Sodium','sodium','mg')}
+    </div>
+    <ul class="coach-why">${why}</ul>
+    ${done ? `<div class="coach-status" style="margin-top:8px">${p.status === 'applied' ? '✓ Applied to your goals' : 'Kept your current goals'}</div>`
+      : `<div class="coach-card-row"><button data-coach-apply="${m.id}">Apply these targets</button><button class="secondary" data-coach-dismiss="${m.id}">Keep my current goals</button></div>`}
+  </div>`;
+}
+
+async function coachApplyTargets(id){
+  try{
+    await coachPost('/api/coach/apply-targets', {message_id: id});
+    await loadGoals();
+    toast('Targets applied');
+    await renderCoach();
+  }catch(err){ toast(err.message); }
+}
+async function coachDismiss(id){
+  try{ await coachPost('/api/coach/dismiss', {message_id: id}); await renderCoach(); }
+  catch(err){ toast(err.message); }
+}
+
+async function coachSend(text){
+  if(coachBusy || !currentPerson) return;
+  coachBusy = true;
+  const input = document.getElementById('coachInput');
+  const sendBtn = document.getElementById('coachSendBtn');
+  sendBtn.disabled = true;
+  if(text){
+    coachState.messages.push({id: -1, role:'user', kind:'chat', text});
+    input.value = ''; input.style.height = '';
+  }
+  drawCoach('Coach is thinking…');
+  try{
+    const now = new Date();
+    coachState = await coachPost('/api/coach/chat', {text, client_date: localDateStr(now), client_hour: now.getHours()});
+    drawCoach();
+  }catch(err){
+    if(text){ coachState.messages.pop(); input.value = text; }
+    drawCoach();
+    toast(err.message);
+  }finally{
+    coachBusy = false; sendBtn.disabled = false;
+  }
+}
+
+document.getElementById('coachStartBtn').addEventListener('click', () => coachSend(''));
+document.getElementById('coachCamBtn').addEventListener('click', () => document.getElementById('coachCamInput').click());
+document.getElementById('coachCamInput').addEventListener('change', async e => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if(!file || coachBusy || !currentPerson) return;
+  coachBusy = true;
+  const input = document.getElementById('coachInput');
+  const note = input.value.trim();
+  const btns = [document.getElementById('coachSendBtn'), document.getElementById('coachCamBtn')];
+  btns.forEach(b => b.disabled = true);
+  coachState.messages.push({id: -1, role:'user', kind:'chat', text: note || 'Can you check this label?'});
+  drawCoach('Reading the label… (this can take up to a minute)');
+  try{
+    const image_base64 = await resizeImageToJpegBase64(file, 1400, 0.85);
+    const now = new Date();
+    coachState = await coachPost('/api/coach/label', {image_base64, note, client_date: localDateStr(now), client_hour: now.getHours()});
+    input.value = '';
+    drawCoach();
+  }catch(err){
+    coachState.messages.pop();
+    drawCoach();
+    toast(err.message);
+  }finally{
+    coachBusy = false; btns.forEach(b => b.disabled = false);
+  }
+});
+document.getElementById('coachSendBtn').addEventListener('click', () => {
+  const t = document.getElementById('coachInput').value.trim();
+  if(t) coachSend(t);
+});
+document.getElementById('coachInput').addEventListener('keydown', e => {
+  if(e.key === 'Enter' && !e.shiftKey){
+    e.preventDefault();
+    const t = e.target.value.trim();
+    if(t) coachSend(t);
+  }
+});
+document.getElementById('coachInput').addEventListener('input', e => {
+  e.target.style.height = ''; e.target.style.height = Math.min(e.target.scrollHeight, 140) + 'px';
+});
+document.getElementById('coachRedoBtn').addEventListener('click', async () => {
+  if(!confirm('Start your intake over? Your coach keeps its notes and chat history, but asks all the intake questions again and works out new targets.')) return;
+  try{ await coachPost('/api/coach/reset', {}); await renderCoach(); coachSend(''); }
+  catch(err){ toast(err.message); }
+});
+
+loadPeople(localStorage.getItem(LAST_PERSON_KEY)).then(() => { if(location.hash === '#coach') switchNav('coach'); });
 </script>
 </body>
 </html>
