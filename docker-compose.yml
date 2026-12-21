@@ -1,7 +1,7 @@
 services:
-  weight-tracker:
+  lifeline:
     build: .
-    container_name: weight-tracker
+    container_name: lifeline
     restart: unless-stopped
     ports:
       - "8420:8420"
@@ -17,4 +17,5 @@ services:
       - OLLAMA_VISION_MODEL=${OLLAMA_VISION_MODEL:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - ANTHROPIC_BASE_URL=${ANTHROPIC_BASE_URL:-https://api.anthropic.com}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-haiku-5-5}
       - COACH_MODEL=${COACH_MODEL:-claude-haiku-5-5}

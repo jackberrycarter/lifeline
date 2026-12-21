@@ -3,3 +3,4 @@ data/
 tls/
 __pycache__/
 *.pyc
+*.bak*

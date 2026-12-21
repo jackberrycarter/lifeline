@@ -1,47 +1,62 @@
-# Nutrient Tracker
+# Lifeline
 
 A self-hosted nutrition, fitness, and health tracker — the kind of thing a
 $20/mo app sells you, except it's yours, it runs on hardware you already own,
 and it can use a local LLM instead of a paid API.
 
+*(Companion to [Cashline](https://github.com/jackberrycarter/cashline), a self-hosted personal budget tracker.)*
+
 ## Why this exists
 
 I wanted a MyFitnessPal-style tracker without the subscription, the ads, or
 sending my food and health data to someone else's servers. So I built one.
-I'm not a professional programmer — this was built by directing Claude
-(Anthropic's AI) through a long series of conversations: I described what I
-wanted, reviewed what came back, tested it against my own real data, and
-iterated. I'm being upfront about that because I think it's an interesting
-story on its own, not something to hide.
+I'm not a professional programmer — this was built by directing AI coding
+assistants through a long series of conversations: I described what I wanted,
+reviewed what came back, tested it against my own real data, and iterated.
+I'm being upfront about that because I think it's an interesting story on its
+own, not something to hide.
 
 ## What it does
 
-- Food logging against USDA FoodData Central and Open Food Facts, with
-  barcode scanning (client-side, no cloud vision API)
-- Full macro + micronutrient tracking, custom foods/recipes, water, exercise
-- Weight, BMI, blood pressure (with AHA staging), medications, sleep
-- A weekly meal-planning calendar with shopping-list push to Home Assistant
-- A weekly **workout** calendar — tracked vs. planned, real clock-time
-  scheduling (warm-up / main / cooldown), an AI "fill my week" generator
-- An AI meal-planning chat and a 7-day health checkup, both narrating over
-  your real logged data
-- A **Coach** tab — a nutritionist persona that runs an intake interview,
-  sets your targets, logs meals from chat ("had a turkey wrap for lunch"),
-  and does a weekly review. Runs on your local Ollama, or on Claude if you
-  give it an API key (falls back to Ollama if the API fails)
-- Nutrition-label photo reading with a vision-capable local model
-- Streaks and unlockable badges for consistency (deliberately *not* tied to
+- **Food logging** against USDA FoodData Central and Open Food Facts (with
+  manual barcode lookup), "Describe a meal" plain-language parsing, saved
+  custom foods, and one-tap **Saved meal combos**
+- **Full macro + micronutrient tracking**, water, and **exercise** (with
+  built-in MET estimates for bodyweight/calisthenics, stretching, kettlebell,
+  treadmill, lifting, cardio, custom activities, and one-tap "Repeat last
+  workout")
+- **Steady calorie targets by default** with an optional toggle if you want
+  burned exercise calories added back into your daily food budget
+- **Weight & BMI** tracking with a 7-day moving average trend line and optional
+  progress photos
+- **Medical info**: blood pressure (with AHA staging), **blood sugar & A1C**
+  (with ADA reference ranges), medications and dose logging, plus a one-click
+  printable / PDF **Doctor Visit Summary** (30 / 90 / 180 days or all data)
+- **Sleep** logging with overnight duration calculation and quality trends
+- **Inline editing** across diary entries (auto-scales macros/nutrients when
+  servings change), workouts, weight, blood pressure, blood sugar, and sleep
+- **Weekly meal-planning calendar** with Home Assistant `todo.shopping_list`
+  push and recipe generation
+- **Weekly workout calendar** — tracked vs. planned, synced to the Home
+  dashboard, with one-tap completion logging and an optional AI "fill my week"
+  generator
+- **Coach tab** — a nutritionist/coaching persona that runs an intake
+  interview, sets targets, pops up confirmable one-tap cards to log meals or
+  workouts from chat, reads nutrition-label photos, and runs weekly reviews
+  (runs on local Ollama, or optionally Claude with automatic Ollama fallback)
+- **Desktop 16:9 widescreen layout** that still adapts cleanly to smaller
+  windows, plus consistency streaks and badges (deliberately *not* tied to
   food as a reward)
 
 ## The one rule that matters
 
-**The model is never allowed to invent a number.** Every calorie, gram, and
-milligram you see comes from a real USDA/Open Food Facts lookup or is
-computed server-side from data you actually logged. The AI's job is to
-suggest, narrate, and converse — dish ideas, workout activities, coaching
-language — never to do arithmetic you're supposed to trust. That split is
-what makes an AI-assisted health app usable for something like a diabetic
-diet instead of being a toy that occasionally lies to you.
+**The model is never allowed to invent a number.** Every calorie, gram,
+milligram, and workout burn you see comes from a real USDA/Open Food Facts
+lookup or is computed server-side from data you actually logged. The AI's job
+is to suggest, narrate, and converse — dish ideas, workout activities,
+coaching language — never to do arithmetic you're supposed to trust. That
+split is what makes an AI-assisted health app usable for something like a
+diabetic diet instead of being a toy that occasionally lies to you.
 
 ## Running it
 
@@ -53,19 +68,21 @@ cp .env.example .env        # fill in whatever you want (see comments inside)
 docker compose up -d --build
 ```
 
-Then visit `https://<host>:8420`. It's a self-signed cert (required — the
-barcode scanner needs camera access, which browsers block on plain HTTP for
-anything but localhost), so your browser will show a one-time warning per
-device. That's expected.
+Then visit `https://<host>:8420`. It uses a self-signed TLS cert out of the
+box so your browser will show a one-time warning per device — that's expected
+(or put it behind your own reverse proxy / Tailscale cert).
 
 ### Optional pieces
 
 - **Local LLM**: point `OLLAMA_URL` in `.env` at any reachable
   [Ollama](https://ollama.com) instance to enable the AI features. Without
-  it, everything else still works — logging, tracking, both calendars.
-  Set `OLLAMA_VISION_MODEL` to a vision model for label-photo reading.
-- **Claude for the Coach**: set `ANTHROPIC_API_KEY` to run the Coach tab on
-  Claude (`COACH_MODEL`, default Haiku). Leave blank to keep it all local.
+  it, everything else still works — logging, tracking, both calendars,
+  medical logs, and Doctor Visit Summaries. Set `OLLAMA_VISION_MODEL` to a
+  vision-capable model for nutrition-label photo reading.
+- **Claude for Coach / Workout generator**: set `ANTHROPIC_API_KEY` to run
+  Coach (`COACH_MODEL`) or workout generation (`ANTHROPIC_MODEL`) on Claude,
+  with automatic fallback to local Ollama. Leave blank to keep everything
+  100% local.
 - **Home Assistant**: set `HA_URL` + `HA_TOKEN` to enable pushing planned
   meals to a `todo.shopping_list` entity. Leave blank to skip.
 - **USDA API key**: works out of the box on the public `DEMO_KEY` (rate
@@ -74,11 +91,11 @@ device. That's expected.
 
 ## Under the hood
 
-The whole backend is one Python file — stdlib only (`http.server` +
-`sqlite3` + `ssl`), no framework, no ORM, no dependencies to install. Data
-lives in a single SQLite file. The frontend is one HTML file with vanilla
-JS, no build step. Multi-person support (no login, just a name picker) is
-built in for households.
+The entire backend is a single Python file — stdlib only (`http.server` +
+`sqlite3` in WAL mode + `ssl`), no framework, no ORM, no pip dependencies to
+install. Data lives in a single SQLite file. The frontend is one HTML file
+with vanilla JS and no build step. Multi-person support (no login, just a
+name picker) is built in for households.
 
 ## License
 

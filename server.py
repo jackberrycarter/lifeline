@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Weight + meal tracker: static file server + JSON API, stdlib only (sqlite3 + ssl)."""
+
 import base64
 import binascii
+import contextlib
 import datetime
 import difflib
 import json
@@ -32,13 +34,15 @@ OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "llama3.2:3b")
 # qwen3:8b is not; gemma4 / qwen3.5 are.
 OLLAMA_VISION_MODEL = os.environ.get("OLLAMA_VISION_MODEL", "") or OLLAMA_MODEL
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
-ANTHROPIC_MODEL = "claude-opus-5"
+ANTHROPIC_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-opus-5-5")
 # The coach (chat, meal parsing for its log cards, label comments, weekly
 # review) runs on Claude Haiku since 2026-11-11 -- gemma4:12b was too weak at
 # conversation. Local Ollama stays as the fallback if the API call fails.
 # Set COACH_MODEL= (empty) in .env to put the coach back on Ollama.
 COACH_MODEL = os.environ.get("COACH_MODEL", "claude-haiku-5-5")
-ANTHROPIC_BASE_URL = os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/")
+ANTHROPIC_BASE_URL = os.environ.get(
+    "ANTHROPIC_BASE_URL", "https://api.anthropic.com"
+).rstrip("/")
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 BARCODE_RE = re.compile(r"^[0-9]{6,14}$")
@@ -47,16 +51,23 @@ BARCODE_RE = re.compile(r"^[0-9]{6,14}$")
 # food record (custom_foods, diary_entries, food_cache) — same normalization pattern as
 # the original macros, just more of them.
 EXTRA_NUTRIENTS = [
-    "cholesterol", "potassium", "calcium", "iron",
-    "vitamin_a", "vitamin_c", "saturated_fat", "trans_fat",
+    "cholesterol",
+    "potassium",
+    "calcium",
+    "iron",
+    "vitamin_a",
+    "vitamin_c",
+    "saturated_fat",
+    "trans_fat",
 ]
 MEALS = ("breakfast", "lunch", "dinner", "snack")
 NUTRIENT_COLS = ["sodium", "sugar", "fiber"] + EXTRA_NUTRIENTS
 
 
 def get_db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=10.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 5000")
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
@@ -64,6 +75,7 @@ def get_db():
 def init_db():
     os.makedirs(DATA_DIR, exist_ok=True)
     conn = get_db()
+    conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS people (
@@ -218,11 +230,39 @@ def init_db():
         );
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS meal_combos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            person TEXT NOT NULL,
+            name TEXT NOT NULL,
+            items_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS glucose_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            person TEXT NOT NULL,
+            date TEXT NOT NULL,
+            time TEXT,
+            reading_mgdl REAL,
+            a1c_pct REAL,
+            context TEXT,
+            notes TEXT
+        )
+        """
+    )
     _coach_init_tables(conn)
+
     # additive migrations for columns introduced after the initial release;
     # ALTER TABLE ADD COLUMN errors if the column already exists, so probe first.
     def add_column_if_missing(table, column, decl):
-        cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+        cols = [
+            r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()
+        ]
         if column not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
@@ -242,6 +282,7 @@ def init_db():
     add_column_if_missing("goals", "equipment", "TEXT")
     add_column_if_missing("goals", "workout_time", "TEXT")
     add_column_if_missing("goals", "conditions", "TEXT")
+    add_column_if_missing("goals", "eat_back_exercise", "INTEGER NOT NULL DEFAULT 0")
     add_column_if_missing("weight_entries", "photo_filename", "TEXT")
     conn.commit()
     conn.close()
@@ -263,8 +304,13 @@ def _ha_add_shopping_item(item_text):
     url = f"{HA_URL}/api/services/todo/add_item"
     body = json.dumps({"entity_id": "todo.shopping_list", "item": item_text}).encode()
     req = urllib.request.Request(
-        url, data=body, method="POST",
-        headers={"Authorization": f"Bearer {HA_TOKEN}", "Content-Type": "application/json"},
+        url,
+        data=body,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {HA_TOKEN}",
+            "Content-Type": "application/json",
+        },
     )
     with urllib.request.urlopen(req, timeout=6) as resp:
         resp.read()
@@ -277,12 +323,19 @@ def _ha_get_active_shopping_items():
     url = f"{HA_URL}/api/services/todo/get_items?return_response"
     body = json.dumps({"entity_id": "todo.shopping_list"}).encode()
     req = urllib.request.Request(
-        url, data=body, method="POST",
-        headers={"Authorization": f"Bearer {HA_TOKEN}", "Content-Type": "application/json"},
+        url,
+        data=body,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {HA_TOKEN}",
+            "Content-Type": "application/json",
+        },
     )
     with urllib.request.urlopen(req, timeout=6) as resp:
         data = json.loads(resp.read())
-    items = data.get("service_response", {}).get("todo.shopping_list", {}).get("items", [])
+    items = (
+        data.get("service_response", {}).get("todo.shopping_list", {}).get("items", [])
+    )
     return [it["summary"] for it in items if it.get("status") != "completed"]
 
 
@@ -307,15 +360,24 @@ MEAL_PLAN_TOOL = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "summary": {"type": "string", "description": "One short sentence describing this plan"},
+            "summary": {
+                "type": "string",
+                "description": "One short sentence describing this plan",
+            },
             "days": {
                 "type": "array",
                 "items": {
                     "type": "object",
                     "properties": {
-                        "day_offset": {"type": "integer", "description": "0 = first day of the plan, 1 = second day, etc."},
+                        "day_offset": {
+                            "type": "integer",
+                            "description": "0 = first day of the plan, 1 = second day, etc.",
+                        },
                         "meal": {"type": "string", "enum": list(MEALS)},
-                        "dish": {"type": "string", "description": "Short, specific dish name, 3-8 words"},
+                        "dish": {
+                            "type": "string",
+                            "description": "Short, specific dish name, 3-8 words",
+                        },
                         "ingredients": {
                             "type": "array",
                             "items": {"type": "string"},
@@ -387,7 +449,10 @@ PARSE_MEAL_TOOL = {
                     "properties": {
                         "food_name": {"type": "string"},
                         "quantity": {"type": "number", "description": "e.g. 1, 0.5, 2"},
-                        "unit": {"type": "string", "description": "e.g. cup, bowl, slice, tbsp, oz, piece, serving"},
+                        "unit": {
+                            "type": "string",
+                            "description": "e.g. cup, bowl, slice, tbsp, oz, piece, serving",
+                        },
                     },
                     "required": ["food_name", "quantity", "unit"],
                 },
@@ -399,9 +464,16 @@ PARSE_MEAL_TOOL = {
 
 # Units the app can convert to grams directly, no lookup or estimate needed.
 DIRECT_UNIT_GRAMS = {
-    "g": 1, "gram": 1, "grams": 1,
-    "oz": 28.3495, "ounce": 28.3495, "ounces": 28.3495,
-    "lb": 453.592, "lbs": 453.592, "pound": 453.592, "pounds": 453.592,
+    "g": 1,
+    "gram": 1,
+    "grams": 1,
+    "oz": 28.3495,
+    "ounce": 28.3495,
+    "ounces": 28.3495,
+    "lb": 453.592,
+    "lbs": 453.592,
+    "pound": 453.592,
+    "pounds": 453.592,
 }
 
 # Loose per-unit sanity ceilings, grams per single count -- a backstop against a
@@ -409,11 +481,22 @@ DIRECT_UNIT_GRAMS = {
 # model. Only applied to the last-resort estimated path below; USDA's own
 # portion weights and the direct-unit conversions above are trusted as-is.
 UNIT_GRAM_CAPS = {
-    "tsp": 10, "teaspoon": 10, "teaspoons": 10,
-    "tbsp": 20, "tablespoon": 20, "tablespoons": 20,
-    "slice": 60, "slices": 60,
-    "piece": 250, "pieces": 250,
-    "cup": 300, "cups": 300, "bowl": 300, "bowls": 300, "glass": 350, "glasses": 350,
+    "tsp": 10,
+    "teaspoon": 10,
+    "teaspoons": 10,
+    "tbsp": 20,
+    "tablespoon": 20,
+    "tablespoons": 20,
+    "slice": 60,
+    "slices": 60,
+    "piece": 250,
+    "pieces": 250,
+    "cup": 300,
+    "cups": 300,
+    "bowl": 300,
+    "bowls": 300,
+    "glass": 350,
+    "glasses": 350,
 }
 DEFAULT_UNIT_GRAM_CAP = 400
 
@@ -448,24 +531,33 @@ def _build_synopsis_stats_text(person, start, today, goals):
     conn = get_db()
     diary_rows = conn.execute(
         "SELECT date, calories, protein, carbs, fat, sodium FROM diary_entries "
-        "WHERE person=? AND date>=? AND date<=?", (person, start, today),
+        "WHERE person=? AND date>=? AND date<=?",
+        (person, start, today),
     ).fetchall()
     by_day = {}
     for r in diary_rows:
-        d = by_day.setdefault(r["date"], {"calories": 0, "protein": 0, "carbs": 0, "fat": 0, "sodium": 0})
+        d = by_day.setdefault(
+            r["date"], {"calories": 0, "protein": 0, "carbs": 0, "fat": 0, "sodium": 0}
+        )
         for k in ("calories", "protein", "carbs", "fat", "sodium"):
             d[k] += r[k] or 0
     logged_days = len(by_day)
+
     def avg(key):
         return sum(d[key] for d in by_day.values()) / logged_days if logged_days else 0
-    today_totals = by_day.get(today, {"calories": 0, "protein": 0, "carbs": 0, "fat": 0, "sodium": 0})
+
+    today_totals = by_day.get(
+        today, {"calories": 0, "protein": 0, "carbs": 0, "fat": 0, "sodium": 0}
+    )
 
     weight_rows = conn.execute(
         "SELECT date, lb FROM weight_entries WHERE person=? AND date>=? AND date<=? ORDER BY date",
         (person, start, today),
     ).fetchall()
     latest_weight = weight_rows[-1]["lb"] if weight_rows else None
-    weight_change = (weight_rows[-1]["lb"] - weight_rows[0]["lb"]) if len(weight_rows) > 1 else None
+    weight_change = (
+        (weight_rows[-1]["lb"] - weight_rows[0]["lb"]) if len(weight_rows) > 1 else None
+    )
 
     exercise_rows = conn.execute(
         "SELECT date, calories_burned FROM exercise_entries WHERE person=? AND date>=? AND date<=?",
@@ -489,41 +581,74 @@ def _build_synopsis_stats_text(person, start, today, goals):
         "SELECT date, duration_hours FROM sleep_entries WHERE person=? AND date>=? AND date<=?",
         (person, start, today),
     ).fetchall()
-    sleep_avg = sum(r["duration_hours"] for r in sleep_rows) / len(sleep_rows) if sleep_rows else 0
+    sleep_avg = (
+        sum(r["duration_hours"] for r in sleep_rows) / len(sleep_rows)
+        if sleep_rows
+        else 0
+    )
 
-    med_days = len({r["date"] for r in conn.execute(
-        "SELECT DISTINCT date FROM medication_log WHERE person=? AND date>=? AND date<=?",
-        (person, start, today),
-    ).fetchall()})
+    med_days = len(
+        {
+            r["date"]
+            for r in conn.execute(
+                "SELECT DISTINCT date FROM medication_log WHERE person=? AND date>=? AND date<=?",
+                (person, start, today),
+            ).fetchall()
+        }
+    )
     conn.close()
 
-    lines = [f"Period: {start} to {today} (7 days)", f"Days with food logged: {logged_days}/7"]
+    lines = [
+        f"Period: {start} to {today} (7 days)",
+        f"Days with food logged: {logged_days}/7",
+    ]
     if logged_days:
-        lines.append(f"Average daily calories: {avg('calories'):.0f}"
-                      + (f" (goal {goals['calories']:.0f})" if goals.get("calories") else ""))
-        lines.append(f"Average daily protein: {avg('protein'):.0f}g"
-                      + (f" (goal {goals['protein']:.0f}g)" if goals.get("protein") else ""))
-        lines.append(f"Average daily sodium: {avg('sodium'):.0f}mg"
-                      + (f" (goal {goals['sodium']:.0f}mg)" if goals.get("sodium") else ""))
+        lines.append(
+            f"Average daily calories: {avg('calories'):.0f}"
+            + (f" (goal {goals['calories']:.0f})" if goals.get("calories") else "")
+        )
+        lines.append(
+            f"Average daily protein: {avg('protein'):.0f}g"
+            + (f" (goal {goals['protein']:.0f}g)" if goals.get("protein") else "")
+        )
+        lines.append(
+            f"Average daily sodium: {avg('sodium'):.0f}mg"
+            + (f" (goal {goals['sodium']:.0f}mg)" if goals.get("sodium") else "")
+        )
     lines.append(f"Today's calories so far: {today_totals['calories']:.0f}")
-    lines.append(f"Today's sodium so far: {today_totals['sodium']:.0f}mg"
-                  + (f" (goal {goals['sodium']:.0f}mg)" if goals.get("sodium") else ""))
+    lines.append(
+        f"Today's sodium so far: {today_totals['sodium']:.0f}mg"
+        + (f" (goal {goals['sodium']:.0f}mg)" if goals.get("sodium") else "")
+    )
     if latest_weight is not None:
-        change_note = f", changed {weight_change:+.1f} lb over the period" if weight_change is not None else ""
+        change_note = (
+            f", changed {weight_change:+.1f} lb over the period"
+            if weight_change is not None
+            else ""
+        )
         lines.append(f"Latest weight: {latest_weight:.1f} lb{change_note}")
         height_in = goals.get("height_in") or 0
         if height_in:
             bmi = 703 * latest_weight / (height_in * height_in)
             lines.append(f"Current BMI: {bmi:.1f}")
-    lines.append(f"Exercise: active on {exercise_days}/7 days, {exercise_total:.0f} kcal burned total")
+    lines.append(
+        f"Exercise: active on {exercise_days}/7 days, {exercise_total:.0f} kcal burned total"
+    )
     if water_rows:
-        lines.append(f"Average daily water: {water_avg:.0f} oz"
-                      + (f" (goal {goals['water_oz']:.0f} oz)" if goals.get("water_oz") else ""))
+        lines.append(
+            f"Average daily water: {water_avg:.0f} oz"
+            + (f" (goal {goals['water_oz']:.0f} oz)" if goals.get("water_oz") else "")
+        )
     if bp_rows:
-        bp_desc = "; ".join(f"{r['date']}: {r['systolic']}/{r['diastolic']} ({_classify_bp(r['systolic'], r['diastolic'])})" for r in bp_rows)
+        bp_desc = "; ".join(
+            f"{r['date']}: {r['systolic']}/{r['diastolic']} ({_classify_bp(r['systolic'], r['diastolic'])})"
+            for r in bp_rows
+        )
         lines.append(f"Blood pressure readings this period: {bp_desc}")
     if sleep_rows:
-        lines.append(f"Average sleep: {sleep_avg:.1f} hours/night across {len(sleep_rows)} night(s) logged")
+        lines.append(
+            f"Average sleep: {sleep_avg:.1f} hours/night across {len(sleep_rows)} night(s) logged"
+        )
     if med_days:
         lines.append(f"Medication doses logged on {med_days}/7 days")
     return "\n".join(lines)
@@ -545,8 +670,12 @@ def _ollama_generate_synopsis(stats_text, timeout=90):
         "each under 20 words, specific and using the numbers above)"
     )
     url = f"{OLLAMA_URL}/api/generate"
-    body = json.dumps({"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "think": False}).encode()
-    req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
+    body = json.dumps(
+        {"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "think": False}
+    ).encode()
+    req = urllib.request.Request(
+        url, data=body, method="POST", headers={"Content-Type": "application/json"}
+    )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read())
     text = data.get("response", "")
@@ -565,22 +694,50 @@ def _ollama_generate_synopsis(stats_text, timeout=90):
                 out.append(line)
         return out[:cap]
 
-    going_well = clean(text[g_idx + len("GOING WELL"):n_idx])
-    needs_attention = clean(text[n_idx + len("NEEDS ATTENTION"):])
+    going_well = clean(text[g_idx + len("GOING WELL") : n_idx])
+    needs_attention = clean(text[n_idx + len("NEEDS ATTENTION") :])
     return going_well, needs_attention
 
 
-WORKOUT_DAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]
+WORKOUT_DAYS = [
+    "MONDAY",
+    "TUESDAY",
+    "WEDNESDAY",
+    "THURSDAY",
+    "FRIDAY",
+    "SATURDAY",
+    "SUNDAY",
+]
 
 BADGES = [
     {"id": "first_log", "label": "First Log", "desc": "Log your first meal"},
     {"id": "first_workout", "label": "First Workout", "desc": "Log your first workout"},
-    {"id": "streak_7_food", "label": "7-Day Streak", "desc": "Log food 7 days in a row"},
-    {"id": "streak_30_food", "label": "30-Day Streak", "desc": "Log food 30 days in a row"},
-    {"id": "streak_7_exercise", "label": "Workout Week", "desc": "Log a workout 7 days in a row"},
-    {"id": "week_3_workouts", "label": "Triple Threat", "desc": "Log 3 workouts in one week"},
+    {
+        "id": "streak_7_food",
+        "label": "7-Day Streak",
+        "desc": "Log food 7 days in a row",
+    },
+    {
+        "id": "streak_30_food",
+        "label": "30-Day Streak",
+        "desc": "Log food 30 days in a row",
+    },
+    {
+        "id": "streak_7_exercise",
+        "label": "Workout Week",
+        "desc": "Log a workout 7 days in a row",
+    },
+    {
+        "id": "week_3_workouts",
+        "label": "Triple Threat",
+        "desc": "Log 3 workouts in one week",
+    },
     {"id": "weigh_in_10", "label": "Consistent Tracker", "desc": "Log 10 weigh-ins"},
-    {"id": "goal_hit_streak_3", "label": "On Target", "desc": "Hit your calorie goal 3 days running"},
+    {
+        "id": "goal_hit_streak_3",
+        "label": "On Target",
+        "desc": "Hit your calorie goal 3 days running",
+    },
 ]
 
 
@@ -618,15 +775,25 @@ def _build_coach_profile_text(person, goals):
         (person, window_start),
     ).fetchall()
     sleep_rows = conn.execute(
-        "SELECT duration_hours FROM sleep_entries WHERE person=? AND date>=?", (person, window_start),
+        "SELECT duration_hours FROM sleep_entries WHERE person=? AND date>=?",
+        (person, window_start),
     ).fetchall()
     diary_rows = conn.execute(
         "SELECT date, calories, protein, sodium FROM diary_entries WHERE person=? AND date>=?",
         (person, window_start),
     ).fetchall()
-    med_count = conn.execute("SELECT COUNT(*) c FROM medications WHERE person=?", (person,)).fetchone()["c"]
-    med_days = len({r["date"] for r in conn.execute(
-        "SELECT date FROM medication_log WHERE person=? AND date>=?", (person, window_start)).fetchall()})
+    med_count = conn.execute(
+        "SELECT COUNT(*) c FROM medications WHERE person=?", (person,)
+    ).fetchone()["c"]
+    med_days = len(
+        {
+            r["date"]
+            for r in conn.execute(
+                "SELECT date FROM medication_log WHERE person=? AND date>=?",
+                (person, window_start),
+            ).fetchall()
+        }
+    )
     conn.close()
 
     lines = []
@@ -652,10 +819,17 @@ def _build_coach_profile_text(person, goals):
         lines.append("No weight logged in the last 4 weeks")
 
     conditions = (goals.get("conditions") or "").strip()
-    lines.append(f"Health conditions: {conditions}" if conditions else "Health conditions: none on file")
+    lines.append(
+        f"Health conditions: {conditions}"
+        if conditions
+        else "Health conditions: none on file"
+    )
     equipment = (goals.get("equipment") or "").strip()
-    lines.append(f"Equipment available at home: {equipment}" if equipment
-                 else "Equipment available at home: not specified, assume bodyweight-only")
+    lines.append(
+        f"Equipment available at home: {equipment}"
+        if equipment
+        else "Equipment available at home: not specified, assume bodyweight-only"
+    )
     lines.append(f"Preferred daily workout start time: {_workout_start_time(goals)}")
 
     if bp_rows:
@@ -670,10 +844,14 @@ def _build_coach_profile_text(person, goals):
 
     if sleep_rows:
         avg_sleep = sum(r["duration_hours"] for r in sleep_rows) / len(sleep_rows)
-        lines.append(f"Average sleep: {avg_sleep:.1f} hours/night across {len(sleep_rows)} night(s) logged")
+        lines.append(
+            f"Average sleep: {avg_sleep:.1f} hours/night across {len(sleep_rows)} night(s) logged"
+        )
 
     if med_count:
-        lines.append(f"Medications on file: {med_count}, doses logged on {med_days}/28 days")
+        lines.append(
+            f"Medications on file: {med_count}, doses logged on {med_days}/28 days"
+        )
 
     logged_days = len({r["date"] for r in diary_rows})
     if logged_days:
@@ -695,8 +873,9 @@ def _build_coach_profile_text(person, goals):
     if exercise_rows:
         weeks = {}
         for r in exercise_rows:
-            week_start = (datetime.date.fromisoformat(r["date"])
-                          - datetime.timedelta(days=datetime.date.fromisoformat(r["date"]).weekday()))
+            week_start = datetime.date.fromisoformat(r["date"]) - datetime.timedelta(
+                days=datetime.date.fromisoformat(r["date"]).weekday()
+            )
             w = weeks.setdefault(week_start.isoformat(), {})
             a = w.setdefault(r["activity"], {"count": 0, "total_min": 0})
             a["count"] += 1
@@ -704,14 +883,20 @@ def _build_coach_profile_text(person, goals):
         week_lines = []
         for week_start in sorted(weeks):
             acts = weeks[week_start]
-            desc = "; ".join(f"{name} x{a['count']}, avg {a['total_min']/a['count']:.0f} min"
-                              for name, a in acts.items())
+            desc = "; ".join(
+                f"{name} x{a['count']}, avg {a['total_min'] / a['count']:.0f} min"
+                for name, a in acts.items()
+            )
             week_lines.append(f"  Week of {week_start}: {desc}")
-        lines.append("Exercise history, oldest to most recent week (use this to judge whether to "
-                      "hold, increase, or ease the load -- this is the whole point of asking):")
+        lines.append(
+            "Exercise history, oldest to most recent week (use this to judge whether to "
+            "hold, increase, or ease the load -- this is the whole point of asking):"
+        )
         lines.extend(week_lines)
     else:
-        lines.append("Exercise history: nothing logged in the last 4 weeks -- treat as sedentary/starting fresh")
+        lines.append(
+            "Exercise history: nothing logged in the last 4 weeks -- treat as sedentary/starting fresh"
+        )
     return "\n".join(lines)
 
 
@@ -730,7 +915,13 @@ def _schedule_day_segments(segments, start_time):
     out = []
     for seg in segments:
         hh, mm = divmod(int(cursor) % (24 * 60), 60)
-        out.append({"time": f"{hh:02d}:{mm:02d}", "activity": seg["activity"], "duration_min": seg["duration_min"]})
+        out.append(
+            {
+                "time": f"{hh:02d}:{mm:02d}",
+                "activity": seg["activity"],
+                "duration_min": seg["duration_min"],
+            }
+        )
         cursor += seg["duration_min"]
     return out
 
@@ -771,22 +962,52 @@ def _claude_generate_workout_plan(stats_text, timeout=90):
         "'Rest' on its own line, or 2-4 lines of '<segment name> - <duration minutes>':\n"
         + "\n".join(f"{d}\n<segments or Rest>" for d in WORKOUT_DAYS)
     )
-    url = f"{ANTHROPIC_BASE_URL}/v1/messages"
-    body = json.dumps({
-        "model": ANTHROPIC_MODEL, "max_tokens": 1500,
-        "messages": [{"role": "user", "content": prompt}],
-    }).encode()
-    req = urllib.request.Request(
-        url, data=body, method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "x-api-key": ANTHROPIC_API_KEY,
-            "anthropic-version": "2023-06-01",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read())
-    text = "\n".join(b["text"] for b in data.get("content", []) if b.get("type") == "text")
+    text = None
+    if ANTHROPIC_API_KEY:
+        try:
+            url = f"{ANTHROPIC_BASE_URL}/v1/messages"
+            body = json.dumps(
+                {
+                    "model": ANTHROPIC_MODEL,
+                    "max_tokens": 1500,
+                    "messages": [{"role": "user", "content": prompt}],
+                }
+            ).encode()
+            req = urllib.request.Request(
+                url,
+                data=body,
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "x-api-key": ANTHROPIC_API_KEY,
+                    "anthropic-version": "2023-06-01",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read())
+            text = "\n".join(
+                b["text"] for b in data.get("content", []) if b.get("type") == "text"
+            )
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            ValueError,
+            json.JSONDecodeError,
+        ) as e:
+            if not OLLAMA_URL:
+                raise
+            print(f"workout-claude failed, falling back to Ollama: {e}", flush=True)
+    if text is None:
+        if not OLLAMA_URL:
+            raise ValueError("no AI backend configured")
+        resp = _ollama_chat(
+            [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
+            timeout=max(timeout, 120),
+        )
+        text = "\n".join(
+            b["text"] for b in resp.get("content", []) if b.get("type") == "text"
+        )
+        text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
 
     # Split on day-name headings to get each day's raw block of lines.
     positions = []
@@ -798,7 +1019,11 @@ def _claude_generate_workout_plan(stats_text, timeout=90):
 
     blocks = {}
     for i, (day, end) in enumerate(positions):
-        stop = positions[i + 1][1] - len(positions[i + 1][0]) if i + 1 < len(positions) else len(text)
+        stop = (
+            positions[i + 1][1] - len(positions[i + 1][0])
+            if i + 1 < len(positions)
+            else len(text)
+        )
         blocks[day] = text[end:stop]
 
     days = []
@@ -815,17 +1040,28 @@ def _claude_generate_workout_plan(stats_text, timeout=90):
             dur_match = re.search(r"\d+", parts[1])
             if not dur_match:
                 continue
-            segments.append({"activity": parts[0].strip(" -"), "duration_min": int(dur_match.group())})
+            segments.append(
+                {
+                    "activity": parts[0].strip(" -"),
+                    "duration_min": int(dur_match.group()),
+                }
+            )
         days.append({"day": day.title(), "segments": segments})
     return days
 
 
 def _anthropic_tools_to_ollama(tools):
     return [
-        {"type": "function", "function": {
-            "name": t["name"], "description": t.get("description", ""),
-            "parameters": t.get("input_schema", {"type": "object", "properties": {}}),
-        }}
+        {
+            "type": "function",
+            "function": {
+                "name": t["name"],
+                "description": t.get("description", ""),
+                "parameters": t.get(
+                    "input_schema", {"type": "object", "properties": {}}
+                ),
+            },
+        }
         for t in (tools or [])
     ]
 
@@ -843,12 +1079,24 @@ def _anthropic_messages_to_ollama(messages, system):
             if btype == "text":
                 text_parts.append(block["text"])
             elif btype == "tool_use":
-                tool_calls.append({"function": {"name": block["name"], "arguments": block.get("input", {})}})
+                tool_calls.append(
+                    {
+                        "function": {
+                            "name": block["name"],
+                            "arguments": block.get("input", {}),
+                        }
+                    }
+                )
             elif btype == "tool_result":
                 tool_results.append(block.get("content", ""))
         if tool_results:
             for r in tool_results:
-                out.append({"role": "tool", "content": r if isinstance(r, str) else json.dumps(r)})
+                out.append(
+                    {
+                        "role": "tool",
+                        "content": r if isinstance(r, str) else json.dumps(r),
+                    }
+                )
         else:
             entry = {"role": role, "content": "\n".join(text_parts)}
             if tool_calls:
@@ -865,24 +1113,37 @@ def _ollama_chat(messages, system=None, tools=None, timeout=90):
     id, so we mint one here purely so this app's existing tool_use_id/
     tool_result matching keeps working unchanged."""
     ollama_messages = _anthropic_messages_to_ollama(messages, system)
-    body = {"model": OLLAMA_MODEL, "messages": ollama_messages, "stream": False, "think": False}
+    body = {
+        "model": OLLAMA_MODEL,
+        "messages": ollama_messages,
+        "stream": False,
+        "think": False,
+    }
     if tools:
         body["tools"] = _anthropic_tools_to_ollama(tools)
     url = f"{OLLAMA_URL}/api/chat"
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
-                                  headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode(),
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read())
     msg = data.get("message", {})
     content = []
     if msg.get("content"):
         content.append({"type": "text", "text": msg["content"]})
-    for tc in (msg.get("tool_calls") or []):
+    for tc in msg.get("tool_calls") or []:
         fn = tc.get("function", {})
-        content.append({
-            "type": "tool_use", "id": f"local_{uuid.uuid4().hex[:12]}",
-            "name": fn.get("name"), "input": fn.get("arguments") or {},
-        })
+        content.append(
+            {
+                "type": "tool_use",
+                "id": f"local_{uuid.uuid4().hex[:12]}",
+                "name": fn.get("name"),
+                "input": fn.get("arguments") or {},
+            }
+        )
     return {"content": content}
 
 
@@ -896,25 +1157,42 @@ def _claude_chat(messages, system=None, tools=None, timeout=90, model=None):
         if isinstance(c, str):
             c = [{"type": "text", "text": c}] if c.strip() else []
         else:
-            c = [b for b in c if not (b.get("type") == "text" and not (b.get("text") or "").strip())]
+            c = [
+                b
+                for b in c
+                if not (b.get("type") == "text" and not (b.get("text") or "").strip())
+            ]
         if c:
             clean.append({"role": m["role"], "content": c})
-    body = {"model": model or COACH_MODEL, "max_tokens": 16000, "messages": clean,
-            "output_config": {"effort": "low"}}
+    body = {
+        "model": model or COACH_MODEL,
+        "max_tokens": 16000,
+        "messages": clean,
+        "output_config": {"effort": "low"},
+    }
     if system:
         body["system"] = system
     if tools:
         body["tools"] = tools
     req = urllib.request.Request(
-        f"{ANTHROPIC_BASE_URL}/v1/messages", data=json.dumps(body).encode(), method="POST",
-        headers={"Content-Type": "application/json", "x-api-key": ANTHROPIC_API_KEY,
-                 "anthropic-version": "2023-06-01"})
+        f"{ANTHROPIC_BASE_URL}/v1/messages",
+        data=json.dumps(body).encode(),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "x-api-key": ANTHROPIC_API_KEY,
+            "anthropic-version": "2023-06-01",
+        },
+    )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read())
     if data.get("stop_reason") == "refusal":
         raise ValueError("model refused")
     u = data.get("usage") or {}
-    print(f"coach-claude {body['model']} in={u.get('input_tokens')} out={u.get('output_tokens')}", flush=True)
+    print(
+        f"coach-claude {body['model']} in={u.get('input_tokens')} out={u.get('output_tokens')}",
+        flush=True,
+    )
     return {"content": data.get("content") or []}
 
 
@@ -923,25 +1201,36 @@ def _coach_chat(messages, system=None, tools=None, timeout=90):
     if COACH_MODEL and ANTHROPIC_API_KEY:
         try:
             return _claude_chat(messages, system=system, tools=tools, timeout=timeout)
-        except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError) as e:
-            detail = e.read().decode()[:300] if isinstance(e, urllib.error.HTTPError) else e
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            ValueError,
+            json.JSONDecodeError,
+        ) as e:
+            detail = (
+                e.read().decode()[:300] if isinstance(e, urllib.error.HTTPError) else e
+            )
             print(f"coach-claude failed, falling back to Ollama: {detail}", flush=True)
     return _ollama_chat(messages, system=system, tools=tools, timeout=timeout)
 
 
 def _ollama_generate_lines(prompt, timeout=60):
-    """Local LLM (see OLLAMA_URL).
+    """Local LLM (see OLLAMA_URL), reached over the LAN.
     Used ONLY for creative dish-name ideas -- every nutrition number shown to
     the user still comes from USDA/OFF, never from the model, since a small local
     model has no business inventing calorie counts for a health tracker."""
     url = f"{OLLAMA_URL}/api/generate"
-    body = json.dumps({"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "think": False}).encode()
-    req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
+    body = json.dumps(
+        {"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "think": False}
+    ).encode()
+    req = urllib.request.Request(
+        url, data=body, method="POST", headers={"Content-Type": "application/json"}
+    )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read())
     text = data.get("response", "")
-    lines = [l.strip(" -*\t•") for l in text.splitlines()]
-    return [l for l in lines if l]
+    lines = [ln.strip(" -*\t•") for ln in text.splitlines()]
+    return [ln for ln in lines if ln]
 
 
 # Whole fresh produce a person buys as one piece, never fewer -- extend this
@@ -949,11 +1238,21 @@ def _ollama_generate_lines(prompt, timeout=60):
 # same problem). Kept as a plain list, not an AI call: two live trials of
 # asking qwen3:8b to do this same judgment gave two different wrong answers
 # (once it stripped every line's count, once it edited the wrong line
-# entirely) -- not safe to point at a real shopping list. A fixed list
+# entirely) -- not safe to point at a live shopping list. A fixed list
 # is less clever but actually correct every time.
 WHOLE_PRODUCE_ITEMS = [
-    "avocado", "onion", "garlic", "lemon", "lime", "tomato", "bell pepper",
-    "cucumber", "apple", "banana", "orange", "potato",
+    "avocado",
+    "onion",
+    "garlic",
+    "lemon",
+    "lime",
+    "tomato",
+    "bell pepper",
+    "cucumber",
+    "apple",
+    "banana",
+    "orange",
+    "potato",
 ]
 
 _PRODUCE_PORTION_RE = re.compile(
@@ -968,7 +1267,7 @@ def _simplify_produce_line(name):
     """'50g mashed avocado' or '1/4 avocado, sliced' names a per-serving
     fraction of a whole piece of produce, not a real shopping quantity -- an
     avocado is bought whole regardless of how many sandwiches used a slice of
-    it (users hand-edited exactly this case: 'Avocado slice x5' -> 'Avocado').
+    it (e.g. 'Avocado slice x5' -> 'Avocado').
     Returns the plain produce name to substitute, or None to leave the line
     untouched -- e.g. a bare '2 avocados' with no portion wording is already
     a real shopping quantity."""
@@ -1010,7 +1309,7 @@ def _simplify_spoon_measured_line(name):
     m = _SPOON_UNIT_RE.match(name)
     if not m:
         return None
-    rest = name[m.end():].strip(" ,")
+    rest = name[m.end() :].strip(" ,")
     if not rest:
         return None
     return rest[0].upper() + rest[1:]
@@ -1035,8 +1334,12 @@ def _ollama_generate_recipe(dish, timeout=90):
         "(3 to 6 short steps, one per line, plain text, no numbering or dashes)"
     )
     url = f"{OLLAMA_URL}/api/generate"
-    body = json.dumps({"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "think": False}).encode()
-    req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
+    body = json.dumps(
+        {"model": OLLAMA_MODEL, "prompt": prompt, "stream": False, "think": False}
+    ).encode()
+    req = urllib.request.Request(
+        url, data=body, method="POST", headers={"Content-Type": "application/json"}
+    )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read())
     text = data.get("response", "")
@@ -1055,8 +1358,8 @@ def _ollama_generate_recipe(dish, timeout=90):
                 out.append(line)
         return out[:cap]
 
-    ingredients = clean(text[i_idx + len("INGREDIENTS"):s_idx], 60, 6)
-    instructions = clean(text[s_idx + len("INSTRUCTIONS"):], 200, 8)
+    ingredients = clean(text[i_idx + len("INGREDIENTS") : s_idx], 60, 6)
+    instructions = clean(text[s_idx + len("INSTRUCTIONS") :], 200, 8)
     return ingredients, instructions
 
 
@@ -1071,7 +1374,9 @@ def _ollama_parse_meal_text(text, timeout=90, chat=None):
         "parse_food_items with the result."
     )
     messages = [{"role": "user", "content": [{"type": "text", "text": text}]}]
-    result = (chat or _ollama_chat)(messages, system=system, tools=[PARSE_MEAL_TOOL], timeout=timeout)
+    result = (chat or _ollama_chat)(
+        messages, system=system, tools=[PARSE_MEAL_TOOL], timeout=timeout
+    )
     for block in result.get("content", []):
         if block.get("type") == "tool_use" and block.get("name") == "parse_food_items":
             return block.get("input", {}).get("items", []) or []
@@ -1103,8 +1408,12 @@ def _resolve_portion_grams(fdc_id, food_name, unit, quantity):
     detail = _usda_food_detail(fdc_id)
     if detail:
         for p in detail.get("foodPortions", []) or []:
-            desc = f"{p.get('modifier','')} {(p.get('measureUnit') or {}).get('name','')}".strip().lower()
-            if unit_key and p.get("gramWeight") and (unit_key in desc or desc in unit_key):
+            desc = f"{p.get('modifier', '')} {(p.get('measureUnit') or {}).get('name', '')}".strip().lower()
+            if (
+                unit_key
+                and p.get("gramWeight")
+                and (unit_key in desc or desc in unit_key)
+            ):
                 return quantity * p["gramWeight"], "usda_portion"
 
     try:
@@ -1115,7 +1424,9 @@ def _resolve_portion_grams(fdc_id, food_name, unit, quantity):
         for line in lines:
             m = re.search(r"[\d.]+", line)
             if m:
-                grams = float(m.group())  # prompt already asked for the total, not per-unit
+                grams = float(
+                    m.group()
+                )  # prompt already asked for the total, not per-unit
                 cap = quantity * UNIT_GRAM_CAPS.get(unit_key, DEFAULT_UNIT_GRAM_CAP)
                 return min(grams, cap), "estimated"
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError):
@@ -1136,16 +1447,43 @@ COACH_NAME = "Coach"
 COACH_HISTORY_FOR_MODEL = 16  # visible messages replayed to the model each turn
 
 INTAKE_TOPICS = [
-    ("goal", "Why they're here and their main goal: a goal weight, roughly by when, and why it matters to them personally"),
-    ("basics", "Their sex (needed for the calorie math) and a quick confirm of the age/height on file"),
-    ("health", "Health picture: confirm the conditions and meds on file, their last A1c if they know it, any diet instructions from their doctor, any kidney problems or food allergies"),
-    ("typical_day", "Walk through a typical day of eating from waking up to bedtime, with rough portions and times"),
-    ("drinks", "What they drink in a day: coffee and what goes in it, soda, juice, alcohol, water"),
-    ("snacking", "Snacking: what, when, how much, and what sets it off (boredom, stress, evenings, TV)"),
-    ("schedule", "Work schedule or shifts and how meals fit around it; who cooks, how often they eat out or get takeout"),
-    ("activity", "How active they are now and what kind of movement they'd realistically keep doing"),
+    (
+        "goal",
+        "Why they're here and their main goal: a goal weight, roughly by when, and why it matters to them personally",
+    ),
+    (
+        "basics",
+        "Their sex (needed for the calorie math) and a quick confirm of the age/height on file",
+    ),
+    (
+        "health",
+        "Health picture: confirm the conditions and meds on file, their last A1c if they know it, any diet instructions from their doctor, any kidney problems or food allergies",
+    ),
+    (
+        "typical_day",
+        "Walk through a typical day of eating from waking up to bedtime, with rough portions and times",
+    ),
+    (
+        "drinks",
+        "What they drink in a day: coffee and what goes in it, soda, juice, alcohol, water",
+    ),
+    (
+        "snacking",
+        "Snacking: what, when, how much, and what sets it off (boredom, stress, evenings, TV)",
+    ),
+    (
+        "schedule",
+        "Work schedule or shifts and how meals fit around it; who cooks, how often they eat out or get takeout",
+    ),
+    (
+        "activity",
+        "How active they are now and what kind of movement they'd realistically keep doing",
+    ),
     ("sleep_stress", "Sleep and stress"),
-    ("history", "What they've tried before: what worked, what didn't, and why they stopped"),
+    (
+        "history",
+        "What they've tried before: what worked, what didn't, and why they stopped",
+    ),
     ("preferences", "Foods they love and won't give up, and foods they can't stand"),
 ]
 INTAKE_TOPIC_KEYS = [k for k, _ in INTAKE_TOPICS]
@@ -1180,11 +1518,20 @@ COACH_FINISH_INTAKE_TOOL = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "client_summary": {"type": "string", "description": "3-5 sentence summary of this client for your file"},
-            "focus_areas": {"type": "array", "items": {"type": "string"},
-                            "description": "the 2-3 specific things to work on first, in priority order"},
-            "pace": {"type": "string", "enum": ["gentle", "steady", "aggressive"],
-                     "description": "how fast they want to lose: gentle ~0.5 lb/wk, steady ~1, aggressive ~1.5"},
+            "client_summary": {
+                "type": "string",
+                "description": "3-5 sentence summary of this client for your file",
+            },
+            "focus_areas": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "the 2-3 specific things to work on first, in priority order",
+            },
+            "pace": {
+                "type": "string",
+                "enum": ["gentle", "steady", "aggressive"],
+                "description": "how fast they want to lose: gentle ~0.5 lb/wk, steady ~1, aggressive ~1.5",
+            },
         },
         "required": ["client_summary", "focus_areas", "pace"],
     },
@@ -1195,7 +1542,11 @@ COACH_REMEMBER_TOOL = {
         "Add a lasting fact about the client to your file (a preference, schedule change, struggle, "
         "a win, something to follow up on). Short, one sentence."
     ),
-    "input_schema": {"type": "object", "properties": {"note": {"type": "string"}}, "required": ["note"]},
+    "input_schema": {
+        "type": "object",
+        "properties": {"note": {"type": "string"}},
+        "required": ["note"],
+    },
 }
 COACH_GET_PROGRESS_TOOL = {
     "name": "get_progress",
@@ -1204,16 +1555,23 @@ COACH_GET_PROGRESS_TOOL = {
         "consistency and averages, exercise, blood pressure, sleep. Use for any question about "
         "progress beyond the 14-day snapshot you already have."
     ),
-    "input_schema": {"type": "object", "properties": {"days": {"type": "integer", "description": "7 to 90"}},
-                     "required": ["days"]},
+    "input_schema": {
+        "type": "object",
+        "properties": {"days": {"type": "integer", "description": "7 to 90"}},
+        "required": ["days"],
+    },
 }
 COACH_GET_FOOD_LOG_TOOL = {
     "name": "get_food_log",
     "description": "Get exactly what the client logged, item by item, for a date range (max 14 days).",
-    "input_schema": {"type": "object", "properties": {
-        "start_date": {"type": "string", "description": "YYYY-MM-DD"},
-        "end_date": {"type": "string", "description": "YYYY-MM-DD"},
-    }, "required": ["start_date", "end_date"]},
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "start_date": {"type": "string", "description": "YYYY-MM-DD"},
+            "end_date": {"type": "string", "description": "YYYY-MM-DD"},
+        },
+        "required": ["start_date", "end_date"],
+    },
 }
 COACH_LOG_FOOD_TOOL = {
     "name": "log_food",
@@ -1223,15 +1581,90 @@ COACH_LOG_FOOD_TOOL = {
         "looks up real nutrition data (their own usual foods first) and shows them a card to "
         "confirm before anything is logged. Never estimate calories yourself."
     ),
-    "input_schema": {"type": "object", "properties": {
-        "description": {"type": "string", "description": "what they ate, in their words, with amounts"},
-        "meal": {"type": "string", "enum": list(MEALS)},
-        "date": {"type": "string", "description": "YYYY-MM-DD, default today"},
-    }, "required": ["description", "meal"]},
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "description": {
+                "type": "string",
+                "description": "what they ate, in their words, with amounts",
+            },
+            "meal": {"type": "string", "enum": list(MEALS)},
+            "date": {"type": "string", "description": "YYYY-MM-DD, default today"},
+        },
+        "required": ["description", "meal"],
+    },
 }
 COACH_INTAKE_TOOLS = [COACH_RECORD_INTAKE_TOOL, COACH_FINISH_INTAKE_TOOL]
-COACH_ACTIVE_TOOLS = [COACH_LOG_FOOD_TOOL, COACH_GET_PROGRESS_TOOL, COACH_GET_FOOD_LOG_TOOL,
-                      COACH_REMEMBER_TOOL, COACH_RECORD_INTAKE_TOOL]
+COACH_LOG_EXERCISE_TOOL = {
+    "name": "log_exercise",
+    "description": (
+        "Show the client a one-tap workout card to confirm and log exercises they just did "
+        "(e.g. stretching, pushups, situps, squats, treadmill walk, kettlebell). "
+        "Do NOT state or estimate calories burned -- the app computes calories from their weight and duration."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "activity": {"type": "string", "description": "Activity name, e.g. Pushups, Stretching, Treadmill walk"},
+                        "duration_min": {"type": "number", "description": "Duration in minutes"},
+                        "intensity": {
+                            "type": "string",
+                            "enum": ["light", "moderate", "vigorous"],
+                            "description": "Effort level",
+                        },
+                    },
+                    "required": ["activity", "duration_min"],
+                },
+            },
+            "date": {"type": "string", "description": "YYYY-MM-DD, omit for today"},
+        },
+        "required": ["items"],
+    },
+}
+
+
+def _estimate_met(activity, intensity=None):
+    low = (activity or "").lower()
+    if re.search(r"stretch|cooldown|cool down|warm-up|warm up|warmup|mobility", low):
+        return 2.5
+    if re.search(r"pushup|push-up|push up|situp|sit-up|sit up|squat|burpee|lunge|plank|crunch|jumping jack|calisthenics|bodyweight", low):
+        return 8.0 if intensity == "vigorous" else (4.5 if intensity == "light" else 6.5)
+    if re.search(r"kettlebell|\bkb\b", low):
+        return 7.5 if intensity == "vigorous" else 6.0
+    if re.search(r"treadmill|walk|march", low):
+        return 4.5 if intensity == "vigorous" else 3.5
+    if re.search(r"run|jog|sprint", low):
+        return 9.5
+    if re.search(r"hiit|circuit|interval", low):
+        return 8.0
+    if "yoga" in low:
+        return 3.0
+    if re.search(r"bike|cycl", low):
+        return 7.5
+    if "swim" in low:
+        return 7.0
+    if re.search(r"weight|lift|dumbbell|barbell|strength", low):
+        return 6.0 if intensity == "vigorous" else 5.0
+    if intensity == "light":
+        return 3.0
+    if intensity == "vigorous":
+        return 8.0
+    return 5.0
+
+
+COACH_ACTIVE_TOOLS = [
+    COACH_LOG_FOOD_TOOL,
+    COACH_LOG_EXERCISE_TOOL,
+    COACH_GET_PROGRESS_TOOL,
+    COACH_GET_FOOD_LOG_TOOL,
+    COACH_REMEMBER_TOOL,
+    COACH_RECORD_INTAKE_TOOL,
+]
 
 COACH_RULES = (
     "RULES (never break these):\n"
@@ -1281,7 +1714,9 @@ def _coach_init_tables(conn):
 
 def _coach_load(person):
     conn = get_db()
-    row = conn.execute("SELECT * FROM coach_profile WHERE person=?", (person,)).fetchone()
+    row = conn.execute(
+        "SELECT * FROM coach_profile WHERE person=?", (person,)
+    ).fetchone()
     conn.close()
     if not row:
         return None
@@ -1313,8 +1748,14 @@ def _coach_add_message(person, role, text, kind="chat", payload=None):
     conn = get_db()
     cur = conn.execute(
         "INSERT INTO coach_messages(person, created_at, role, text, kind, payload) VALUES (?,?,?,?,?,?)",
-        (person, datetime.datetime.utcnow().isoformat(timespec="seconds") + "Z", role, text or "", kind,
-         json.dumps(payload) if payload is not None else None),
+        (
+            person,
+            datetime.datetime.utcnow().isoformat(timespec="seconds") + "Z",
+            role,
+            text or "",
+            kind,
+            json.dumps(payload) if payload is not None else None,
+        ),
     )
     conn.commit()
     new_id = cur.lastrowid
@@ -1326,7 +1767,8 @@ def _coach_messages(person, limit=200):
     conn = get_db()
     rows = conn.execute(
         "SELECT id, created_at, role, text, kind, payload FROM coach_messages WHERE person=? "
-        "ORDER BY id DESC LIMIT ?", (person, limit),
+        "ORDER BY id DESC LIMIT ?",
+        (person, limit),
     ).fetchall()
     conn.close()
     out = []
@@ -1343,6 +1785,7 @@ def _coach_history_for_model(rows):
     assistant turn, the 8B model started *imitating* it ("[Showed a card...]")
     instead of actually calling log_food. Consecutive same-role turns merge."""
     turns = []
+
     def add(role, text):
         text = (text or "").strip()
         if not text:
@@ -1351,6 +1794,7 @@ def _coach_history_for_model(rows):
             turns[-1]["content"] += "\n\n" + text
         else:
             turns.append({"role": role, "content": text})
+
     for m in rows:
         p = m.get("payload") or {}
         if m["kind"] == "checkin":
@@ -1358,14 +1802,23 @@ def _coach_history_for_model(rows):
             continue
         add("assistant" if m["role"] == "assistant" else "user", m["text"])
         if m["kind"] == "log_proposal" and p.get("label"):
-            add("user", f"(App note: the app read a nutrition label photo -- {_coach_label_summary(p)} "
-                        f"Log card status: {p.get('status','pending')}.)")
+            add(
+                "user",
+                f"(App note: the app read a nutrition label photo -- {_coach_label_summary(p)} "
+                f"Log card status: {p.get('status', 'pending')}.)",
+            )
         elif m["kind"] == "log_proposal":
             names = ", ".join(i.get("name", "?") for i in p.get("items", []))
-            add("user", f"(App note: the app showed a log card for {p.get('meal','')} with {names}. "
-                        f"Status: {p.get('status','pending')}.)")
+            add(
+                "user",
+                f"(App note: the app showed a log card for {p.get('meal', '')} with {names}. "
+                f"Status: {p.get('status', 'pending')}.)",
+            )
         elif m["kind"] == "targets":
-            add("user", f"(App note: the app showed new daily targets. Status: {p.get('status','pending')}.)")
+            add(
+                "user",
+                f"(App note: the app showed new daily targets. Status: {p.get('status', 'pending')}.)",
+            )
     return turns
 
 
@@ -1378,17 +1831,23 @@ def _coach_goals(person):
 
 def _coach_latest_weight(person):
     conn = get_db()
-    row = conn.execute("SELECT date, lb FROM weight_entries WHERE person=? ORDER BY date DESC LIMIT 1",
-                       (person,)).fetchone()
+    row = conn.execute(
+        "SELECT date, lb FROM weight_entries WHERE person=? ORDER BY date DESC LIMIT 1",
+        (person,),
+    ).fetchone()
     conn.close()
     return (row["lb"], row["date"]) if row else (None, None)
 
 
 def _coach_avg_weight(person, end_date, days):
-    start = (datetime.date.fromisoformat(end_date) - datetime.timedelta(days=days - 1)).isoformat()
+    start = (
+        datetime.date.fromisoformat(end_date) - datetime.timedelta(days=days - 1)
+    ).isoformat()
     conn = get_db()
-    rows = conn.execute("SELECT lb FROM weight_entries WHERE person=? AND date>=? AND date<=?",
-                        (person, start, end_date)).fetchall()
+    rows = conn.execute(
+        "SELECT lb FROM weight_entries WHERE person=? AND date>=? AND date<=?",
+        (person, start, end_date),
+    ).fetchall()
     conn.close()
     return (sum(r["lb"] for r in rows) / len(rows), len(rows)) if rows else (None, 0)
 
@@ -1397,12 +1856,18 @@ def _coach_stall_check(person, today):
     """Flat trend = 7-day average moved less than 1 lb vs the 7 days ending 3
     weeks earlier, with enough weigh-ins on both ends to trust it."""
     now_avg, n_now = _coach_avg_weight(person, today, 7)
-    then_end = (datetime.date.fromisoformat(today) - datetime.timedelta(days=21)).isoformat()
+    then_end = (
+        datetime.date.fromisoformat(today) - datetime.timedelta(days=21)
+    ).isoformat()
     then_avg, n_then = _coach_avg_weight(person, then_end, 7)
     if now_avg is None or then_avg is None or n_now < 2 or n_then < 2:
         return None
-    return {"now_avg": round(now_avg, 1), "then_avg": round(then_avg, 1),
-            "change": round(now_avg - then_avg, 1), "stalled": abs(now_avg - then_avg) < 1.0}
+    return {
+        "now_avg": round(now_avg, 1),
+        "then_avg": round(then_avg, 1),
+        "change": round(now_avg - then_avg, 1),
+        "stalled": abs(now_avg - then_avg) < 1.0,
+    }
 
 
 def _coach_progress_text(person, days, today):
@@ -1411,62 +1876,107 @@ def _coach_progress_text(person, days, today):
     start = start_d.isoformat()
     goals = _coach_goals(person)
     conn = get_db()
-    weights = conn.execute("SELECT date, lb FROM weight_entries WHERE person=? AND date>=? AND date<=? ORDER BY date",
-                           (person, start, today)).fetchall()
-    diary = conn.execute("SELECT date, calories, protein, carbs, fat, sodium, fiber FROM diary_entries "
-                         "WHERE person=? AND date>=? AND date<=?", (person, start, today)).fetchall()
-    ex = conn.execute("SELECT date, activity, duration_min FROM exercise_entries WHERE person=? AND date>=? AND date<=?",
-                      (person, start, today)).fetchall()
-    bp = conn.execute("SELECT date, systolic, diastolic FROM bp_readings WHERE person=? AND date>=? AND date<=? ORDER BY date",
-                      (person, start, today)).fetchall()
-    sleep = conn.execute("SELECT duration_hours FROM sleep_entries WHERE person=? AND date>=? AND date<=?",
-                         (person, start, today)).fetchall()
-    last_log = conn.execute("SELECT MAX(date) d FROM diary_entries WHERE person=?", (person,)).fetchone()["d"]
-    last_ex = conn.execute("SELECT MAX(date) d FROM exercise_entries WHERE person=?", (person,)).fetchone()["d"]
+    weights = conn.execute(
+        "SELECT date, lb FROM weight_entries WHERE person=? AND date>=? AND date<=? ORDER BY date",
+        (person, start, today),
+    ).fetchall()
+    diary = conn.execute(
+        "SELECT date, calories, protein, carbs, fat, sodium, fiber FROM diary_entries "
+        "WHERE person=? AND date>=? AND date<=?",
+        (person, start, today),
+    ).fetchall()
+    ex = conn.execute(
+        "SELECT date, activity, duration_min FROM exercise_entries WHERE person=? AND date>=? AND date<=?",
+        (person, start, today),
+    ).fetchall()
+    bp = conn.execute(
+        "SELECT date, systolic, diastolic FROM bp_readings WHERE person=? AND date>=? AND date<=? ORDER BY date",
+        (person, start, today),
+    ).fetchall()
+    sleep = conn.execute(
+        "SELECT duration_hours FROM sleep_entries WHERE person=? AND date>=? AND date<=?",
+        (person, start, today),
+    ).fetchall()
+    last_log = conn.execute(
+        "SELECT MAX(date) d FROM diary_entries WHERE person=?", (person,)
+    ).fetchone()["d"]
+    last_ex = conn.execute(
+        "SELECT MAX(date) d FROM exercise_entries WHERE person=?", (person,)
+    ).fetchone()["d"]
     conn.close()
 
     lines = [f"Period: {start} to {today} ({days} days)"]
     if weights:
         first, last = weights[0], weights[-1]
-        lines.append(f"Weigh-ins: {len(weights)}. First {first['lb']:.1f} lb on {first['date']}, "
-                     f"latest {last['lb']:.1f} lb on {last['date']} ({last['lb'] - first['lb']:+.1f} lb). "
-                     f"Low {min(w['lb'] for w in weights):.1f}, high {max(w['lb'] for w in weights):.1f}.")
+        lines.append(
+            f"Weigh-ins: {len(weights)}. First {first['lb']:.1f} lb on {first['date']}, "
+            f"latest {last['lb']:.1f} lb on {last['date']} ({last['lb'] - first['lb']:+.1f} lb). "
+            f"Low {min(w['lb'] for w in weights):.1f}, high {max(w['lb'] for w in weights):.1f}."
+        )
     else:
         lines.append("Weigh-ins: none in this period.")
     stall = _coach_stall_check(person, today)
     if stall:
-        lines.append(f"7-day average weight now {stall['now_avg']} lb vs {stall['then_avg']} lb three weeks ago "
-                     f"({stall['change']:+.1f} lb){' -- trend is FLAT' if stall['stalled'] else ''}.")
+        lines.append(
+            f"7-day average weight now {stall['now_avg']} lb vs {stall['then_avg']} lb three weeks ago "
+            f"({stall['change']:+.1f} lb){' -- trend is FLAT' if stall['stalled'] else ''}."
+        )
 
     by_day = {}
     for r in diary:
-        d = by_day.setdefault(r["date"], dict.fromkeys(("calories", "protein", "carbs", "fat", "sodium", "fiber"), 0))
+        d = by_day.setdefault(
+            r["date"],
+            dict.fromkeys(
+                ("calories", "protein", "carbs", "fat", "sodium", "fiber"), 0
+            ),
+        )
         for k in d:
             d[k] += r[k] or 0
     n = len(by_day)
-    lines.append(f"Days with food logged: {n}/{days}" + (f" (last logged day overall: {last_log})" if last_log else " (nothing ever logged)"))
+    lines.append(
+        f"Days with food logged: {n}/{days}"
+        + (
+            f" (last logged day overall: {last_log})"
+            if last_log
+            else " (nothing ever logged)"
+        )
+    )
     if n:
+
         def avg(k):
             return sum(d[k] for d in by_day.values()) / n
+
         def g(k, unit=""):
             return f" (target {goals[k]:.0f}{unit})" if goals.get(k) else ""
-        lines.append(f"On logged days, average: {avg('calories'):.0f} kcal{g('calories')}, protein {avg('protein'):.0f}g{g('protein','g')}, "
-                     f"carbs {avg('carbs'):.0f}g{g('carbs','g')}, fat {avg('fat'):.0f}g{g('fat','g')}, "
-                     f"sodium {avg('sodium'):.0f}mg{g('sodium','mg')}, fiber {avg('fiber'):.0f}g. "
-                     "Days with only 1-2 items logged are probably incomplete.")
+
+        lines.append(
+            f"On logged days, average: {avg('calories'):.0f} kcal{g('calories')}, protein {avg('protein'):.0f}g{g('protein', 'g')}, "
+            f"carbs {avg('carbs'):.0f}g{g('carbs', 'g')}, fat {avg('fat'):.0f}g{g('fat', 'g')}, "
+            f"sodium {avg('sodium'):.0f}mg{g('sodium', 'mg')}, fiber {avg('fiber'):.0f}g. "
+            "Days with only 1-2 items logged are probably incomplete."
+        )
         if today in by_day:
             t = by_day[today]
-            lines.append(f"Today so far: {t['calories']:.0f} kcal, {t['protein']:.0f}g protein, {t['carbs']:.0f}g carbs, {t['sodium']:.0f}mg sodium.")
+            lines.append(
+                f"Today so far: {t['calories']:.0f} kcal, {t['protein']:.0f}g protein, {t['carbs']:.0f}g carbs, {t['sodium']:.0f}mg sodium."
+            )
         else:
             lines.append("Today: nothing logged yet.")
     ex_days = sorted({r["date"] for r in ex})
-    lines.append(f"Exercise: {len(ex_days)} active day(s) in this period" + (f" (last workout overall: {last_ex})" if last_ex else " (none ever logged)"))
+    lines.append(
+        f"Exercise: {len(ex_days)} active day(s) in this period"
+        + (f" (last workout overall: {last_ex})" if last_ex else " (none ever logged)")
+    )
     if bp:
         lb_ = bp[-1]
-        lines.append(f"Blood pressure: {len(bp)} reading(s), latest {lb_['systolic']}/{lb_['diastolic']} on {lb_['date']} "
-                     f"({_classify_bp(lb_['systolic'], lb_['diastolic'])}).")
+        lines.append(
+            f"Blood pressure: {len(bp)} reading(s), latest {lb_['systolic']}/{lb_['diastolic']} on {lb_['date']} "
+            f"({_classify_bp(lb_['systolic'], lb_['diastolic'])})."
+        )
     if sleep:
-        lines.append(f"Sleep: {len(sleep)} night(s) logged, average {sum(r['duration_hours'] for r in sleep)/len(sleep):.1f} h.")
+        lines.append(
+            f"Sleep: {len(sleep)} night(s) logged, average {sum(r['duration_hours'] for r in sleep) / len(sleep):.1f} h."
+        )
     return "\n".join(lines)
 
 
@@ -1481,9 +1991,11 @@ def _coach_food_log_text(person, start, end):
     if (e - s).days > 13:
         s = e - datetime.timedelta(days=13)
     conn = get_db()
-    rows = conn.execute("SELECT date, meal, name, servings_logged, calories, protein FROM diary_entries "
-                        "WHERE person=? AND date>=? AND date<=? ORDER BY date, id",
-                        (person, s.isoformat(), e.isoformat())).fetchall()
+    rows = conn.execute(
+        "SELECT date, meal, name, servings_logged, calories, protein FROM diary_entries "
+        "WHERE person=? AND date>=? AND date<=? ORDER BY date, id",
+        (person, s.isoformat(), e.isoformat()),
+    ).fetchall()
     conn.close()
     if not rows:
         return f"Nothing logged from {s} to {e}."
@@ -1492,8 +2004,12 @@ def _coach_food_log_text(person, start, end):
         if r["date"] != cur:
             cur = r["date"]
             day = [x for x in rows if x["date"] == cur]
-            out.append(f"{cur}: total {sum(x['calories'] for x in day):.0f} kcal, {sum(x['protein'] for x in day):.0f}g protein")
-        out.append(f"  {r['meal']}: {r['name']} x{r['servings_logged']:g} = {r['calories']:.0f} kcal, {r['protein']:.0f}g protein")
+            out.append(
+                f"{cur}: total {sum(x['calories'] for x in day):.0f} kcal, {sum(x['protein'] for x in day):.0f}g protein"
+            )
+        out.append(
+            f"  {r['meal']}: {r['name']} x{r['servings_logged']:g} = {r['calories']:.0f} kcal, {r['protein']:.0f}g protein"
+        )
     return "\n".join(out)
 
 
@@ -1502,13 +2018,17 @@ def _coach_file_text(person, prof):
     goals = _coach_goals(person)
     lb, lb_date = _coach_latest_weight(person)
     conn = get_db()
-    meds = conn.execute("SELECT name, dosage, schedule FROM medications WHERE person=?", (person,)).fetchall()
+    meds = conn.execute(
+        "SELECT name, dosage, schedule FROM medications WHERE person=?", (person,)
+    ).fetchall()
     conn.close()
     lines = [f"Name: {displayname(person)}"]
     if goals.get("age"):
         lines.append(f"Age: {goals['age']:.0f}")
     if goals.get("height_in"):
-        lines.append(f"Height: {int(goals['height_in']) // 12} ft {int(goals['height_in']) % 12} in")
+        lines.append(
+            f"Height: {int(goals['height_in']) // 12} ft {int(goals['height_in']) % 12} in"
+        )
     if p.get("sex"):
         lines.append(f"Sex: {p['sex']}")
     if lb:
@@ -1518,20 +2038,38 @@ def _coach_file_text(person, prof):
     if goals.get("conditions"):
         lines.append(f"Conditions on file: {goals['conditions']}")
     if meds:
-        lines.append("Medications on file: " + "; ".join(f"{m['name']} {m['dosage'] or ''} {m['schedule'] or ''}".strip() for m in meds))
+        lines.append(
+            "Medications on file: "
+            + "; ".join(
+                f"{m['name']} {m['dosage'] or ''} {m['schedule'] or ''}".strip()
+                for m in meds
+            )
+        )
     mb = _coach_meal_budget(goals)
     if mb:
-        lines.append(f"Per-meal budget (app-calculated, ~30% of the day): about {mb['calories']} kcal, "
-                     f"{mb['protein']}g+ protein, under {mb['carbs']}g carbs, under {mb['sodium']}mg sodium. "
-                     f"A snack: about {mb['snack_calories']} kcal.")
-    tparts = [f"{goals[k]:.0f}{u} {k}" for k, u in (("calories", ""), ("protein", "g"), ("carbs", "g"), ("fat", "g"), ("sodium", "mg")) if goals.get(k)]
+        lines.append(
+            f"Per-meal budget (app-calculated, ~30% of the day): about {mb['calories']} kcal, "
+            f"{mb['protein']}g+ protein, under {mb['carbs']}g carbs, under {mb['sodium']}mg sodium. "
+            f"A snack: about {mb['snack_calories']} kcal."
+        )
+    tparts = [
+        f"{goals[k]:.0f}{u} {k}"
+        for k, u in (
+            ("calories", ""),
+            ("protein", "g"),
+            ("carbs", "g"),
+            ("fat", "g"),
+            ("sodium", "mg"),
+        )
+        if goals.get(k)
+    ]
     if tparts:
         lines.append("Current daily targets: " + ", ".join(tparts))
     if p.get("client_summary"):
         lines.append(f"Your summary of them: {p['client_summary']}")
     if p.get("focus_areas"):
         lines.append("Focus areas, in order: " + "; ".join(p["focus_areas"]))
-    for k, label in INTAKE_TOPICS:
+    for k, _label in INTAKE_TOPICS:
         if p["answers"].get(k):
             lines.append(f"Intake - {k}: {p['answers'][k]}")
     if p["notes"]:
@@ -1543,11 +2081,13 @@ def _coach_meal_budget(goals):
     cal = goals.get("calories") or 0
     if not cal:
         return None
-    return {"calories": int(round(cal * 0.30 / 10) * 10),
-            "protein": int(round((goals.get("protein") or cal * 0.25 / 4) * 0.30)),
-            "carbs": int(round((goals.get("carbs") or cal * 0.40 / 4) * 0.30)),
-            "sodium": int(round(min(goals.get("sodium") or 2300, 2300) * 0.33 / 10) * 10),
-            "snack_calories": int(round(cal * 0.10 / 10) * 10)}
+    return {
+        "calories": int(round(cal * 0.30 / 10) * 10),
+        "protein": int(round((goals.get("protein") or cal * 0.25 / 4) * 0.30)),
+        "carbs": int(round((goals.get("carbs") or cal * 0.40 / 4) * 0.30)),
+        "sodium": int(round(min(goals.get("sodium") or 2300, 2300) * 0.33 / 10) * 10),
+        "snack_calories": int(round(cal * 0.10 / 10) * 10),
+    }
 
 
 def displayname(person):
@@ -1576,8 +2116,13 @@ def _coach_system_prompt(person, prof, today):
         if not prof["profile"].get("goal_weight_lb"):
             missing_struct.append("goal weight (goal topic)")
         if not prof["profile"].get("activity_level"):
-            missing_struct.append("activity level (activity topic: sedentary/light/moderate/active)")
-        todo = "\n".join(f"- {k}: {d}" for k, d in remaining) or "- none, every topic is covered"
+            missing_struct.append(
+                "activity level (activity topic: sedentary/light/moderate/active)"
+            )
+        todo = (
+            "\n".join(f"- {k}: {d}" for k, d in remaining)
+            or "- none, every topic is covered"
+        )
         return (
             f"{persona}\n\n"
             f"This is your intake with {who}, a new client. Run it like a real first appointment: "
@@ -1590,7 +2135,11 @@ def _coach_system_prompt(person, prof, today):
             "After each topic is answered, call record_intake for it before moving on.\n\n"
             f"CLIENT FILE SO FAR:\n{file_text}\n\n"
             f"TOPICS STILL TO COVER:\n{todo}\n"
-            + (f"Still needed for the calorie math: {', '.join(missing_struct)}.\n" if missing_struct else "")
+            + (
+                f"Still needed for the calorie math: {', '.join(missing_struct)}.\n"
+                if missing_struct
+                else ""
+            )
             + "\nWhen no topics remain: give a short recap of what you heard and the 2-3 things you'd "
             "focus on first, ask how fast they want to go (gentle, steady or aggressive), then call "
             "finish_intake. Don't give a full plan or any numbers -- the app calculates their targets.\n\n"
@@ -1639,13 +2188,24 @@ def _coach_compute_targets(person, prof):
     age = goals.get("age") or 0
     sex = p.get("sex")
     if not (lb and height_in and age and sex):
-        missing = [n for n, v in (("a weigh-in", lb), ("height", height_in), ("age", age), ("sex", sex)) if not v]
+        missing = [
+            n
+            for n, v in (
+                ("a weigh-in", lb),
+                ("height", height_in),
+                ("age", age),
+                ("sex", sex),
+            )
+            if not v
+        ]
         return None, f"Missing {', '.join(missing)}"
     kg, cm = lb * 0.453592, height_in * 2.54
     bmr = 10 * kg + 6.25 * cm - 5 * age + (5 if sex == "male" else -161)
     factor = ACTIVITY_FACTORS.get(p.get("activity_level") or "light", 1.375)
     tdee = bmr * factor
-    pace = {"gentle": 0.5, "steady": 1.0, "aggressive": 1.5}.get(p.get("pace") or "steady", 1.0)
+    pace = {"gentle": 0.5, "steady": 1.0, "aggressive": 1.5}.get(
+        p.get("pace") or "steady", 1.0
+    )
     floor = 1500 if sex == "male" else 1200
     calories = max(tdee - pace * 500, tdee * 0.75, floor)
     calories = round(calories / 50) * 50
@@ -1667,40 +2227,73 @@ def _coach_compute_targets(person, prof):
         f"Protein {protein:.0f}g keeps you full and protects muscle while you lose.",
     ]
     if diabetic:
-        why.append(f"Carbs {carbs:.0f}g/day: about {carbs/3.5:.0f}g per meal plus a small snack. Steady carbs help your blood sugar.")
+        why.append(
+            f"Carbs {carbs:.0f}g/day: about {carbs / 3.5:.0f}g per meal plus a small snack. Steady carbs help your blood sugar."
+        )
     if hypertensive:
-        why.append(f"Sodium under {sodium:.0f}mg; the AHA's ideal for high blood pressure is 1500mg.")
+        why.append(
+            f"Sodium under {sodium:.0f}mg; the AHA's ideal for high blood pressure is 1500mg."
+        )
     old = {k: goals.get(k) for k in ("calories", "protein", "carbs", "fat", "sodium")}
-    return {"calories": calories, "protein": protein, "carbs": carbs, "fat": fat, "sodium": sodium,
-            "maintenance": round(tdee / 50) * 50, "pace_lb_week": round(actual_pace, 1),
-            "why": why, "old": old, "status": "pending"}, None
+    return {
+        "calories": calories,
+        "protein": protein,
+        "carbs": carbs,
+        "fat": fat,
+        "sodium": sodium,
+        "maintenance": round(tdee / 50) * 50,
+        "pace_lb_week": round(actual_pace, 1),
+        "why": why,
+        "old": old,
+        "status": "pending",
+    }, None
 
 
 def _coach_match_usual_food(person, food_name):
     """The person's own saved and recent foods beat a USDA search (that's how
     'coffee' turned into coffee ice cream on 2026-11-10). Match when every word
     of the parsed name appears in one of their foods' names."""
-    words = [w for w in re.findall(r"[a-z]+", food_name.lower()) if len(w) > 2 and w not in ("the", "and", "with", "cup", "of")]
+    words = [
+        w
+        for w in re.findall(r"[a-z]+", food_name.lower())
+        if len(w) > 2 and w not in ("the", "and", "with", "cup", "of")
+    ]
     if not words:
         return None
     conn = get_db()
     cols = f"name, brand, serving_qty, serving_unit, calories, protein, carbs, fat, {', '.join(NUTRIENT_COLS)}"
-    custom = conn.execute(f"SELECT {cols}, 'custom' AS source FROM custom_foods WHERE person=?", (person,)).fetchall()
+    custom = conn.execute(
+        f"SELECT {cols}, 'custom' AS source FROM custom_foods WHERE person=?", (person,)
+    ).fetchall()
     recent = conn.execute(
         f"SELECT name, brand, serving_qty, serving_unit, calories/servings_logged AS calories, "
         f"protein/servings_logged AS protein, carbs/servings_logged AS carbs, fat/servings_logged AS fat, "
         f"{', '.join(f'{c}/servings_logged AS {c}' for c in NUTRIENT_COLS)}, source FROM diary_entries "
-        "WHERE person=? AND servings_logged > 0 ORDER BY id DESC LIMIT 300", (person,)).fetchall()
+        "WHERE person=? AND servings_logged > 0 ORDER BY id DESC LIMIT 300",
+        (person,),
+    ).fetchall()
     conn.close()
     qset = set(words) | {w[:-1] for w in words if w.endswith("s")}
     for r in list(custom) + list(recent):
         name_l = (r["name"] or "").lower()
-        if not all(w in name_l or (w.endswith("s") and w[:-1] in name_l) for w in words):
+        if not all(
+            w in name_l or (w.endswith("s") and w[:-1] in name_l) for w in words
+        ):
             continue
         # ...and the other way: "chicken" must not grab "Chicken Caesar Salad".
-        theirs = [w for w in re.findall(r"[a-z]+", name_l) if len(w) > 2 and w not in _STOP and w not in ("grab", "kroger", "brand")]
-        covered = sum(1 for w in theirs if w in qset or any(w.startswith(q) for q in qset))
-        if not theirs or covered / len(theirs) > 0.5 or (len(theirs) >= 4 and covered >= 2):
+        theirs = [
+            w
+            for w in re.findall(r"[a-z]+", name_l)
+            if len(w) > 2 and w not in _STOP and w not in ("grab", "kroger", "brand")
+        ]
+        covered = sum(
+            1 for w in theirs if w in qset or any(w.startswith(q) for q in qset)
+        )
+        if (
+            not theirs
+            or covered / len(theirs) > 0.5
+            or (len(theirs) >= 4 and covered >= 2)
+        ):
             return dict(r)
     return None
 
@@ -1708,14 +2301,32 @@ def _coach_match_usual_food(person, food_name):
 ZERO_CAL_DRINKS = re.compile(
     r"^(diet|zero|sugar[- ]?free)\b.*|.*\b(coke|pepsi|sprite|soda|dr\.? pepper|mountain dew) (zero|diet)\b.*|"
     r"^(water|sparkling water|seltzer|club soda|black coffee|unsweetened (iced )?tea|green tea|hot tea|tea)$|"
-    r".*\bzero sugar\b.*", re.I)
-_STOP = {"the", "and", "with", "of", "a", "an", "cup", "cups", "fresh", "plain", "large", "small", "medium"}
+    r".*\bzero sugar\b.*",
+    re.I,
+)
+_STOP = {
+    "the",
+    "and",
+    "with",
+    "of",
+    "a",
+    "an",
+    "cup",
+    "cups",
+    "fresh",
+    "plain",
+    "large",
+    "small",
+    "medium",
+}
 
 
 def _coach_name_ok(query, result_name):
     """A USDA hit has to share most of the query's words -- 'diet coke' coming
     back as 'Roll, diet' at 925 kcal is exactly what this blocks."""
-    words = [w for w in re.findall(r"[a-z]+", query.lower()) if w not in _STOP and len(w) > 2]
+    words = [
+        w for w in re.findall(r"[a-z]+", query.lower()) if w not in _STOP and len(w) > 2
+    ]
     if not words:
         return True
     name = (result_name or "").lower()
@@ -1728,14 +2339,22 @@ def _coach_usda_matches(food_name):
     'coffee' ranked a branded coffee ICE CREAM first (2026-11-11). If nothing
     passes, fall back to the head noun ('everything bagel' -> 'bagel'), since
     USDA only has the generic item. Returns (matches, fallback_word_or_None)."""
+
     def pick(q):
-        m = [x for x in _usda_search(q, page_size=6) if _coach_name_ok(q, x.get("name"))]
+        m = [
+            x for x in _usda_search(q, page_size=6) if _coach_name_ok(q, x.get("name"))
+        ]
         m.sort(key=lambda x: bool((x.get("brand") or "").strip()))
         return m
+
     m = pick(food_name)
     if m:
         return m, None
-    words = [w for w in re.findall(r"[a-z]+", food_name.lower()) if w not in _STOP and len(w) > 2]
+    words = [
+        w
+        for w in re.findall(r"[a-z]+", food_name.lower())
+        if w not in _STOP and len(w) > 2
+    ]
     if len(words) >= 2:
         m = pick(words[-1])
         if m:
@@ -1758,16 +2377,29 @@ def _coach_resolve_food_text(person, text):
             # portion, not two (2026-11-11). Only count multiples when the unit
             # is a whole-serving unit or the usual's own unit.
             u = unit.lower().rstrip("s")
-            same = u in ("serving", "each", "piece", "item", "") or u == (usual.get("serving_unit") or "").lower().rstrip("s")
+            same = u in ("serving", "each", "piece", "item", "") or u == (
+                usual.get("serving_unit") or ""
+            ).lower().rstrip("s")
             n = quantity if same else 1
             usual["servings_logged"] = n
-            usual["portion_note"] = f"your usual, x{n:g}" + ("" if same else f" (you said {quantity:g} {unit})")
+            usual["portion_note"] = f"your usual, x{n:g}" + (
+                "" if same else f" (you said {quantity:g} {unit})"
+            )
             resolved.append(usual)
             continue
         if ZERO_CAL_DRINKS.match(food_name.strip()):
-            zero = {k: 0 for k in ["calories", "protein", "carbs", "fat"] + NUTRIENT_COLS}
-            zero.update(name=food_name.strip().title(), brand=None, serving_qty=1, serving_unit=unit,
-                        servings_logged=quantity, source="coach", portion_note="zero-calorie drink")
+            zero = {
+                k: 0 for k in ["calories", "protein", "carbs", "fat"] + NUTRIENT_COLS
+            }
+            zero.update(
+                name=food_name.strip().title(),
+                brand=None,
+                serving_qty=1,
+                serving_unit=unit,
+                servings_logged=quantity,
+                source="coach",
+                portion_note="zero-calorie drink",
+            )
             resolved.append(zero)
             continue
         matches, fallback = _coach_usda_matches(food_name)
@@ -1775,14 +2407,18 @@ def _coach_resolve_food_text(person, text):
             unresolved.append(food_name)
             continue
         food = matches[0]
-        grams, basis = _resolve_portion_grams(food.get("source_ref"), food_name, unit, quantity)
+        grams, basis = _resolve_portion_grams(
+            food.get("source_ref"), food_name, unit, quantity
+        )
         scale = grams / 100.0
         for k in ["calories", "protein", "carbs", "fat"] + NUTRIENT_COLS:
             food[k] = (food.get(k) or 0) * scale
         food["serving_qty"] = round(grams, 1)
         food["serving_unit"] = "g"
         food["servings_logged"] = 1
-        food["portion_note"] = f"{quantity:g} {unit} ≈ {grams:.0f}g" + (" (estimated)" if basis == "estimated" else "")
+        food["portion_note"] = f"{quantity:g} {unit} ≈ {grams:.0f}g" + (
+            " (estimated)" if basis == "estimated" else ""
+        )
         if fallback:
             food["portion_note"] += f" (closest match for '{food_name}')"
         resolved.append(food)
@@ -1791,13 +2427,20 @@ def _coach_resolve_food_text(person, text):
 
 def _coach_item_totals(it):
     s = num(it.get("servings_logged"), 1)
-    return {k: num(it.get(k)) * s for k in ["calories", "protein", "carbs", "fat"] + NUTRIENT_COLS}
+    return {
+        k: num(it.get(k)) * s
+        for k in ["calories", "protein", "carbs", "fat"] + NUTRIENT_COLS
+    }
 
 
 def _coach_apply_record(person, prof, inp):
     topic = inp.get("topic")
     if topic not in INTAKE_TOPIC_KEYS or not (inp.get("summary") or "").strip():
-        return "Not saved: topic must be one of " + ", ".join(INTAKE_TOPIC_KEYS) + " with a summary."
+        return (
+            "Not saved: topic must be one of "
+            + ", ".join(INTAKE_TOPIC_KEYS)
+            + " with a summary."
+        )
     p = prof["profile"]
     p["answers"][topic] = inp["summary"].strip()[:600]
     # Structured fields only count under their own topic -- otherwise the model
@@ -1811,7 +2454,9 @@ def _coach_apply_record(person, prof, inp):
         p["activity_level"] = inp["activity_level"]
     _coach_save(person, prof["status"], p)
     left = [k for k in INTAKE_TOPIC_KEYS if not p["answers"].get(k)]
-    return f"Saved {topic}. " + (f"Topics left: {', '.join(left)}." if left else "All topics covered.")
+    return f"Saved {topic}. " + (
+        f"Topics left: {', '.join(left)}." if left else "All topics covered."
+    )
 
 
 def _coach_intake_catchup(person, prof, coach_question, user_text):
@@ -1829,8 +2474,12 @@ def _coach_intake_catchup(person, prof, coach_question, user_text):
         "activity_level only if the client stated them). If it covers none, reply with just: none"
     )
     msg = f"Coach asked: {coach_question or '(intro)'}\n\nClient answered: {user_text}"
-    resp = _coach_chat([{"role": "user", "content": [{"type": "text", "text": msg}]}],
-                        system=system, tools=[COACH_RECORD_INTAKE_TOOL], timeout=90)
+    resp = _coach_chat(
+        [{"role": "user", "content": [{"type": "text", "text": msg}]}],
+        system=system,
+        tools=[COACH_RECORD_INTAKE_TOOL],
+        timeout=90,
+    )
     for b in resp.get("content", []):
         if b.get("type") == "tool_use" and b.get("name") == "record_intake":
             _coach_apply_record(person, prof, b.get("input") or {})
@@ -1843,45 +2492,93 @@ def _coach_make_log_card(person, text, desc, meal, date):
         items, unresolved = [], [desc]
     if not items:
         return None, items, unresolved
-    mid = _coach_add_message(person, "assistant", text, "log_proposal", {
-        "meal": meal, "date": date, "items": items, "unresolved": unresolved, "status": "pending",
-        "description": desc})
+    mid = _coach_add_message(
+        person,
+        "assistant",
+        text,
+        "log_proposal",
+        {
+            "meal": meal,
+            "date": date,
+            "items": items,
+            "unresolved": unresolved,
+            "status": "pending",
+            "description": desc,
+        },
+    )
     return mid, items, unresolved
 
 
-ATE_RE = re.compile(r"\b(ate|eaten|had|have had|eating|drank|drinking|for (breakfast|lunch|dinner|supper)|snacked|grabbed|munched)\b", re.I)
-QUESTION_RE = re.compile(r"^\s*(should|can|could|what|how|is|are|would|do|does|why)\b|\?\s*$", re.I)
+ATE_RE = re.compile(
+    r"\b(ate|eaten|had|have had|eating|drank|drinking|for (breakfast|lunch|dinner|supper)|snacked|grabbed|munched)\b",
+    re.I,
+)
+QUESTION_RE = re.compile(
+    r"^\s*(should|can|could|what|how|is|are|would|do|does|why)\b|\?\s*$", re.I
+)
 
 
 def _coach_guess_meal(text, client_hour):
     t = text.lower()
-    for meal, words in (("breakfast", ("breakfast",)), ("lunch", ("lunch",)), ("dinner", ("dinner", "supper")),
-                        ("snack", ("snack", "popcorn", "skinny pop", "chips"))):
+    for meal, words in (
+        ("breakfast", ("breakfast",)),
+        ("lunch", ("lunch",)),
+        ("dinner", ("dinner", "supper")),
+        ("snack", ("snack", "popcorn", "skinny pop", "chips")),
+    ):
         if any(w in t for w in words):
             return meal
     h = client_hour if client_hour is not None else 12
-    return "breakfast" if h < 11 else "lunch" if h < 15 else "snack" if h < 17 else "dinner" if h < 21 else "snack"
+    return (
+        "breakfast"
+        if h < 11
+        else "lunch"
+        if h < 15
+        else "snack"
+        if h < 17
+        else "dinner"
+        if h < 21
+        else "snack"
+    )
 
 
 def _coach_run_turn(person, prof, today, user_text, client_hour=None):
     before = dict(prof["profile"]["answers"])
     was_intake = prof["status"] == "intake"
-    prev = [m for m in _coach_messages(person, 6) if m["role"] == "assistant" and m["text"]]
+    prev = [
+        m for m in _coach_messages(person, 6) if m["role"] == "assistant" and m["text"]
+    ]
     coach_question = prev[-1]["text"] if prev else ""
     created = _coach_run_turn_inner(person, prof, today, user_text)
     # Backstop: the 8B model only calls log_food some of the time. If the client
     # plainly said they ate something and no card came up, make the card here --
     # it's still just a proposal they confirm, so a false positive costs a tap.
-    if (not was_intake and user_text and ATE_RE.search(user_text) and not QUESTION_RE.search(user_text)
-            and not any(m["kind"] == "log_proposal" for m in _coach_messages(person, 4) if m["id"] in created)):
-        mid, _, _ = _coach_make_log_card(person, "", user_text, _coach_guess_meal(user_text, client_hour), today)
+    if (
+        not was_intake
+        and user_text
+        and ATE_RE.search(user_text)
+        and not QUESTION_RE.search(user_text)
+        and not any(
+            m["kind"] == "log_proposal"
+            for m in _coach_messages(person, 4)
+            if m["id"] in created
+        )
+    ):
+        mid, _, _ = _coach_make_log_card(
+            person, "", user_text, _coach_guess_meal(user_text, client_hour), today
+        )
         if mid:
             created.append(mid)
-    if was_intake and prof["status"] == "intake" and user_text and prof["profile"]["answers"] == before:
-        try:
+    if (
+        was_intake
+        and prof["status"] == "intake"
+        and user_text
+        and prof["profile"]["answers"] == before
+    ):
+        with contextlib.suppress(
+            urllib.error.URLError, TimeoutError, json.JSONDecodeError
+        ):
             _coach_intake_catchup(person, prof, coach_question, user_text)
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
-            pass
     return created
 
 
@@ -1889,8 +2586,11 @@ def _coach_run_turn_inner(person, prof, today, user_text):
     """One client turn: replay recent history + this message, let the model use
     tools, persist every visible message and card. Returns new messages."""
     history = _coach_history_for_model(_coach_messages(person, COACH_HISTORY_FOR_MODEL))
-    nudge = user_text or ("(The client just opened the coach for the first time. Introduce yourself and start the intake.)"
-                          if not history else "(The client is back. Pick up where you left off.)")
+    nudge = user_text or (
+        "(The client just opened the coach for the first time. Introduce yourself and start the intake.)"
+        if not history
+        else "(The client is back. Pick up where you left off.)"
+    )
     if history and history[-1]["role"] == "user":
         history[-1]["content"] += "\n\n" + nudge
     else:
@@ -1899,7 +2599,10 @@ def _coach_run_turn_inner(person, prof, today, user_text):
     while history and history[0]["role"] != "user":
         history.pop(0)
 
-    messages = [{"role": h["role"], "content": [{"type": "text", "text": h["content"]}]} for h in history]
+    messages = [
+        {"role": h["role"], "content": [{"type": "text", "text": h["content"]}]}
+        for h in history
+    ]
     created = []
     repeat_retried = False
     tools_called = []
@@ -1915,22 +2618,55 @@ def _coach_run_turn_inner(person, prof, today, user_text):
         text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
         tool_uses = [b for b in content if b.get("type") == "tool_use"]
         if not tool_uses:
-            # Repeat guard: qwen3:8b answered "I'm at City Market with 30 minutes"
-            # with its previous suggestion word for word. One retry, told so.
-            prev_texts = [h["content"] for h in history if h["role"] == "assistant"][-2:]
-            if text and not repeat_retried and any(
-                    difflib.SequenceMatcher(None, text.lower(), p.lower()).ratio() > 0.6 for p in prev_texts):
+            # Repeat guard: smaller models sometimes repeat their previous suggestion
+            # word for word. One retry, told so.
+            prev_texts = [h["content"] for h in history if h["role"] == "assistant"][
+                -2:
+            ]
+            if (
+                text
+                and not repeat_retried
+                and any(
+                    difflib.SequenceMatcher(None, text.lower(), p.lower()).ratio() > 0.6
+                    for p in prev_texts
+                )
+            ):
                 repeat_retried = True
                 messages.append({"role": "assistant", "content": content})
-                messages.append({"role": "user", "content": [{"type": "text", "text":
-                    "(App note: that reply repeats what you already said. Re-read the client's last "
-                    "message and give a genuinely different answer that fits what they just told you.)"}]})
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "(App note: that reply repeats what you already said. Re-read the client's last "
+                                "message and give a genuinely different answer that fits what they just told you.)",
+                            }
+                        ],
+                    }
+                )
                 continue
-            if (prof["status"] == "active" and user_text and not any(tu_name == "remember" for tu_name in tools_called)
-                    and re.search(r"\b(i'll|i will|let me) (make a )?(note|remember)|\bnoted\b", text or "", re.I)):
-                prof["profile"]["notes"] = (prof["profile"]["notes"] + [f"{today}: {user_text[:300]}"])[-40:]
+            if (
+                prof["status"] == "active"
+                and user_text
+                and not any(tu_name == "remember" for tu_name in tools_called)
+                and re.search(
+                    r"\b(i'll|i will|let me) (make a )?(note|remember)|\bnoted\b",
+                    text or "",
+                    re.I,
+                )
+            ):
+                prof["profile"]["notes"] = (
+                    prof["profile"]["notes"] + [f"{today}: {user_text[:300]}"]
+                )[-40:]
                 _coach_save(person, prof["status"], prof["profile"])
-            created.append(_coach_add_message(person, "assistant", text or "Sorry, I lost my train of thought -- say that again?"))
+            created.append(
+                _coach_add_message(
+                    person,
+                    "assistant",
+                    text or "Sorry, I lost my train of thought -- say that again?",
+                )
+            )
             return created
         tools_called.extend(tu.get("name") for tu in tool_uses)
         messages.append({"role": "assistant", "content": content})
@@ -1950,50 +2686,125 @@ def _coach_run_turn_inner(person, prof, today, user_text):
                 if left:
                     result = f"Not finished yet -- still need: {', '.join(left)}. Ask about those first."
                 else:
-                    p["client_summary"] = (inp.get("client_summary") or "").strip()[:1200]
-                    p["focus_areas"] = [str(f).strip()[:200] for f in (inp.get("focus_areas") or [])][:3]
-                    p["pace"] = inp.get("pace") if inp.get("pace") in ("gentle", "steady", "aggressive") else "steady"
+                    p["client_summary"] = (inp.get("client_summary") or "").strip()[
+                        :1200
+                    ]
+                    p["focus_areas"] = [
+                        str(f).strip()[:200] for f in (inp.get("focus_areas") or [])
+                    ][:3]
+                    p["pace"] = (
+                        inp.get("pace")
+                        if inp.get("pace") in ("gentle", "steady", "aggressive")
+                        else "steady"
+                    )
                     targets, err = _coach_compute_targets(person, prof)
                     prof["status"] = "active"
                     prof["completed_date"] = today
                     _coach_save(person, "active", p, completed=today)
                     if targets:
-                        created.append(_coach_add_message(person, "assistant", text, "targets", targets))
+                        created.append(
+                            _coach_add_message(
+                                person, "assistant", text, "targets", targets
+                            )
+                        )
                         text = ""
-                        result = ("Intake complete. The app calculated targets and is showing them to the client "
-                                  "with an Apply button. In one or two sentences, tell them to look them over and "
-                                  "tap Apply if they look right, and say what you'll work on first. Don't repeat the numbers.")
+                        result = (
+                            "Intake complete. The app calculated targets and is showing them to the client "
+                            "with an Apply button. In one or two sentences, tell them to look them over and "
+                            "tap Apply if they look right, and say what you'll work on first. Don't repeat the numbers."
+                        )
                     else:
                         result = f"Intake complete, but targets couldn't be calculated ({err}). Tell them what's missing."
             elif name == "remember":
                 note = (inp.get("note") or "").strip()[:300]
                 if note:
-                    prof["profile"]["notes"] = (prof["profile"]["notes"] + [f"{today}: {note}"])[-40:]
+                    prof["profile"]["notes"] = (
+                        prof["profile"]["notes"] + [f"{today}: {note}"]
+                    )[-40:]
                     _coach_save(person, prof["status"], prof["profile"])
                 result = "Noted."
             elif name == "get_progress":
                 result = _coach_progress_text(person, inp.get("days", 30), today)
             elif name == "get_food_log":
-                result = _coach_food_log_text(person, inp.get("start_date", today), inp.get("end_date", today))
+                result = _coach_food_log_text(
+                    person, inp.get("start_date", today), inp.get("end_date", today)
+                )
+            elif name == "log_exercise":
+                raw_items = inp.get("items") or []
+                date = (
+                    inp.get("date")
+                    if re.match(r"^\d{4}-\d{2}-\d{2}$", str(inp.get("date") or ""))
+                    else today
+                )
+                latest_w = _coach_latest_weight(person) or (None, 220.0)
+                w_lb = float(latest_w[1] or 220.0)
+                w_kg = w_lb * 0.453592
+                built = []
+                for it in raw_items:
+                    if not isinstance(it, dict):
+                        continue
+                    act = (it.get("activity") or "").strip()
+                    dur = num(it.get("duration_min"), 0)
+                    if not act or dur <= 0:
+                        continue
+                    met = _estimate_met(act, it.get("intensity"))
+                    kcal = round((met * 3.5 * w_kg / 200.0) * dur, 2)
+                    built.append({
+                        "activity": act[:120],
+                        "duration_min": dur,
+                        "met": met,
+                        "calories_burned": kcal,
+                    })
+                if built:
+                    payload = {"status": "pending", "date": date, "weight_lb": w_lb, "items": built}
+                    mid = _coach_add_message(person, "assistant", text, "exercise_proposal", payload)
+                    created.append(mid)
+                    tot_kcal = sum(x["calories_burned"] for x in built)
+                    text = ""
+                    result = (
+                        f"Workout card shown for {date}: "
+                        + "; ".join(f"{x['activity']} {x['duration_min']:.0f} min ({x['calories_burned']:.0f} kcal)" for x in built)
+                        + f". Total {tot_kcal:.0f} kcal. Ask the client to tap Log workout to save it."
+                    )
+                else:
+                    result = "No valid exercises found to log -- ask for the activity and minutes."
             elif name == "log_food":
                 desc = (inp.get("description") or "").strip()
                 meal = inp.get("meal") if inp.get("meal") in MEALS else "snack"
-                date = inp.get("date") if re.match(r"^\d{4}-\d{2}-\d{2}$", str(inp.get("date") or "")) else today
-                mid, items, unresolved = _coach_make_log_card(person, text, desc, meal, date)
+                date = (
+                    inp.get("date")
+                    if re.match(r"^\d{4}-\d{2}-\d{2}$", str(inp.get("date") or ""))
+                    else today
+                )
+                mid, items, unresolved = _coach_make_log_card(
+                    person, text, desc, meal, date
+                )
                 if mid:
                     created.append(mid)
                     total = sum(_coach_item_totals(i)["calories"] for i in items)
                     text = ""
-                    result = (f"Card shown for {meal} on {date}: " + "; ".join(
-                        f"{i['name']} ({i.get('portion_note','')}) {_coach_item_totals(i)['calories']:.0f} kcal" for i in items)
-                        + f". Total {total:.0f} kcal." + (f" Couldn't find: {', '.join(unresolved)}." if unresolved else "")
+                    result = (
+                        f"Card shown for {meal} on {date}: "
+                        + "; ".join(
+                            f"{i['name']} ({i.get('portion_note', '')}) {_coach_item_totals(i)['calories']:.0f} kcal"
+                            for i in items
+                        )
+                        + f". Total {total:.0f} kcal."
+                        + (
+                            f" Couldn't find: {', '.join(unresolved)}."
+                            if unresolved
+                            else ""
+                        )
                         + " NOTHING IS LOGGED YET: they have to check the card and tap Log. Reply in one short "
-                        "sentence asking them to check it; don't comment on the numbers.")
+                        "sentence asking them to check it; don't comment on the numbers."
+                    )
                 else:
                     result = f"Couldn't find nutrition data for that ({desc}). Ask them to describe it differently or use Search on the Today tab."
             else:
                 result = f"Unknown tool {name}."
-            results.append({"type": "tool_result", "tool_use_id": tu.get("id"), "content": result})
+            results.append(
+                {"type": "tool_result", "tool_use_id": tu.get("id"), "content": result}
+            )
         if text:
             created.append(_coach_add_message(person, "assistant", text))
             # It already said its piece and only filed notes -- another model
@@ -2001,7 +2812,13 @@ def _coach_run_turn_inner(person, prof, today, user_text):
             if all(tu.get("name") in ("record_intake", "remember") for tu in tool_uses):
                 return created
         messages.append({"role": "user", "content": results})
-    created.append(_coach_add_message(person, "assistant", "I got a bit tangled up there -- can you say that again?"))
+    created.append(
+        _coach_add_message(
+            person,
+            "assistant",
+            "I got a bit tangled up there -- can you say that again?",
+        )
+    )
     return created
 
 
@@ -2020,10 +2837,19 @@ def _coach_weekly_review_text(person, prof, today):
         "No medication or medical advice.\n\n"
         f"CLIENT FILE:\n{file_text}\n\nTHIS WEEK:\n{stats}"
     )
-    resp = _coach_chat([{"role": "user", "content": [{"type": "text", "text": prompt}]}], timeout=180)
-    text = "\n".join(b["text"] for b in resp.get("content", []) if b.get("type") == "text")
+    resp = _coach_chat(
+        [{"role": "user", "content": [{"type": "text", "text": prompt}]}], timeout=180
+    )
+    text = "\n".join(
+        b["text"] for b in resp.get("content", []) if b.get("type") == "text"
+    )
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
-    text = re.sub(r"\*\*|^#+\s*|^\s*(notification|chat|action|headline|win)\s*:\s*", "", text, flags=re.I | re.M)
+    text = re.sub(
+        r"\*\*|^#+\s*|^\s*(notification|chat|action|headline|win)\s*:\s*",
+        "",
+        text,
+        flags=re.I | re.M,
+    )
     return re.sub(r"\s*\n\s*", " ", text).strip()
 
 
@@ -2031,37 +2857,62 @@ def _coach_checkin(person, kind, today, force=False, record=True):
     """Builds (and records in the chat) a check-in; returns {"title","text"} or
     None when there's nothing worth sending. The cron script on the host does
     the actual ntfy push, so this stays testable with dry=1."""
-    prof = _coach_load(person) or {"status": "intake", "profile": {"answers": {}, "notes": []}}
+    prof = _coach_load(person) or {
+        "status": "intake",
+        "profile": {"answers": {}, "notes": []},
+    }
     conn = get_db()
-    done = conn.execute("SELECT 1 FROM coach_checkins WHERE person=? AND kind=? AND date=?",
-                        (person, kind, today)).fetchone()
+    done = conn.execute(
+        "SELECT 1 FROM coach_checkins WHERE person=? AND kind=? AND date=?",
+        (person, kind, today),
+    ).fetchone()
     conn.close()
     if done and not force:
         return None
     if prof["status"] == "intake":
         if kind != "evening" or prof["profile"]["answers"]:
             return None
-        since = (datetime.date.fromisoformat(today) - datetime.timedelta(days=3)).isoformat()
+        since = (
+            datetime.date.fromisoformat(today) - datetime.timedelta(days=3)
+        ).isoformat()
         conn = get_db()
-        recent_invite = conn.execute("SELECT 1 FROM coach_checkins WHERE person=? AND kind='evening' AND date>?",
-                                     (person, since)).fetchone()
+        recent_invite = conn.execute(
+            "SELECT 1 FROM coach_checkins WHERE person=? AND kind='evening' AND date>?",
+            (person, since),
+        ).fetchone()
         conn.close()
         if recent_invite and not force:
             return None
-        title, text = "Coach", "Your coach is ready when you are. Tap here to start your intake -- about 10 minutes, and then we get to work."
+        title, text = (
+            "Coach",
+            "Your coach is ready when you are. Tap here to start your intake -- about 10 minutes, and then we get to work.",
+        )
     elif kind == "evening":
         goals = _coach_goals(person)
         conn = get_db()
-        t = conn.execute("SELECT COUNT(*) n, COALESCE(SUM(calories),0) cal, COALESCE(SUM(protein),0) pro FROM diary_entries "
-                         "WHERE person=? AND date=?", (person, today)).fetchone()
+        t = conn.execute(
+            "SELECT COUNT(*) n, COALESCE(SUM(calories),0) cal, COALESCE(SUM(protein),0) pro FROM diary_entries "
+            "WHERE person=? AND date=?",
+            (person, today),
+        ).fetchone()
         conn.close()
         if t["n"] == 0:
-            title, text = "Coach", ("Nothing logged today yet. Just tell me what you ate -- "
-                                    "\"bagel with cream cheese, salad for lunch\" is enough, I'll look it up.")
+            title, text = (
+                "Coach",
+                (
+                    "Nothing logged today yet. Just tell me what you ate -- "
+                    '"bagel with cream cheese, salad for lunch" is enough, I\'ll look it up.'
+                ),
+            )
         elif goals.get("protein") and t["pro"] < goals["protein"] * 0.5:
-            title, text = "Coach", (f"You're at {t['cal']:.0f} kcal and {t['pro']:.0f}g protein today "
-                                    f"(target {goals['protein']:.0f}g). If you're still eating tonight, make it protein. "
-                                    "Anything not logged yet?")
+            title, text = (
+                "Coach",
+                (
+                    f"You're at {t['cal']:.0f} kcal and {t['pro']:.0f}g protein today "
+                    f"(target {goals['protein']:.0f}g). If you're still eating tonight, make it protein. "
+                    "Anything not logged yet?"
+                ),
+            )
         else:
             return None
     elif kind == "weekly":
@@ -2070,7 +2921,10 @@ def _coach_checkin(person, kind, today, force=False, record=True):
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
             text = ""
         if not text:
-            text = "Weekly check-in: here are your real numbers for the week.\n" + _coach_progress_text(person, 7, today)
+            text = (
+                "Weekly check-in: here are your real numbers for the week.\n"
+                + _coach_progress_text(person, 7, today)
+            )
         title = "Coach: your week"
     else:
         return None
@@ -2078,7 +2932,10 @@ def _coach_checkin(person, kind, today, force=False, record=True):
         return {"title": title, "text": text}
     _coach_add_message(person, "assistant", text, "checkin", {"kind": kind})
     conn = get_db()
-    conn.execute("INSERT OR IGNORE INTO coach_checkins(person, kind, date) VALUES (?,?,?)", (person, kind, today))
+    conn.execute(
+        "INSERT OR IGNORE INTO coach_checkins(person, kind, date) VALUES (?,?,?)",
+        (person, kind, today),
+    )
     conn.commit()
     conn.close()
     return {"title": title, "text": text}
@@ -2089,7 +2946,9 @@ class CoachHandlers:
 
     def _coach_person(self, src):
         v = src.get("person") or ""
-        return safe_name(v[0] if isinstance(v, list) and v else v if isinstance(v, str) else "")
+        return safe_name(
+            v[0] if isinstance(v, list) and v else v if isinstance(v, str) else ""
+        )
 
     def h_get_coach(self, qs):
         person = self._coach_person(qs)
@@ -2097,14 +2956,17 @@ class CoachHandlers:
             return self._error("invalid person")
         prof = _coach_load(person)
         p = prof["profile"] if prof else {"answers": {}, "notes": []}
-        self._json({
-            "status": prof["status"] if prof else "new",
-            "ai_configured": bool(OLLAMA_URL),
-            "intake_done": [k for k in INTAKE_TOPIC_KEYS if p["answers"].get(k)],
-            "intake_total": len(INTAKE_TOPIC_KEYS),
-            "summary": p.get("client_summary"), "focus_areas": p.get("focus_areas") or [],
-            "messages": _coach_messages(person),
-        })
+        self._json(
+            {
+                "status": prof["status"] if prof else "new",
+                "ai_configured": bool(OLLAMA_URL),
+                "intake_done": [k for k in INTAKE_TOPIC_KEYS if p["answers"].get(k)],
+                "intake_total": len(INTAKE_TOPIC_KEYS),
+                "summary": p.get("client_summary"),
+                "focus_areas": p.get("focus_areas") or [],
+                "messages": _coach_messages(person),
+            }
+        )
 
     def h_post_coach_chat(self, body):
         person = self._coach_person(body)
@@ -2120,24 +2982,34 @@ class CoachHandlers:
             prof = _coach_load(person)
         try:
             hour = body.get("client_hour")
-            _coach_run_turn(person, prof, today, text, int(hour) if isinstance(hour, (int, float)) else None)
+            _coach_run_turn(
+                person,
+                prof,
+                today,
+                text,
+                int(hour) if isinstance(hour, (int, float)) else None,
+            )
         except urllib.error.HTTPError as e:
             return self._error(f"local AI error: {e.read().decode()[:300]}", 502)
         except (urllib.error.URLError, TimeoutError) as e:
-            return self._error(f"Couldn't reach the local AI (is your Ollama host reachable?): {e}", 502)
+            return self._error(f"Couldn't reach the local AI (is Ollama running?): {e}", 502)
         self.h_get_coach({"person": [person]})
 
     def _coach_card(self, person, message_id, kind):
         conn = get_db()
-        row = conn.execute("SELECT id, payload FROM coach_messages WHERE id=? AND person=? AND kind=?",
-                           (message_id, person, kind)).fetchone()
+        row = conn.execute(
+            "SELECT id, payload FROM coach_messages WHERE id=? AND person=? AND kind=?",
+            (message_id, person, kind),
+        ).fetchone()
         conn.close()
         return json.loads(row["payload"]) if row and row["payload"] else None
 
     def _coach_set_card(self, person, message_id, payload):
         conn = get_db()
-        conn.execute("UPDATE coach_messages SET payload=? WHERE id=? AND person=?",
-                     (json.dumps(payload), message_id, person))
+        conn.execute(
+            "UPDATE coach_messages SET payload=? WHERE id=? AND person=?",
+            (json.dumps(payload), message_id, person),
+        )
         conn.commit()
         conn.close()
 
@@ -2150,28 +3022,88 @@ class CoachHandlers:
         if card.get("status") == "logged":
             return self._error("already logged")
         meal = body.get("meal") if body.get("meal") in MEALS else card["meal"]
-        date = body.get("date") if re.match(r"^\d{4}-\d{2}-\d{2}$", str(body.get("date") or "")) else card["date"]
+        date = (
+            body.get("date")
+            if re.match(r"^\d{4}-\d{2}-\d{2}$", str(body.get("date") or ""))
+            else card["date"]
+        )
         include = body.get("include")
         idxs = [i for i in range(len(card["items"])) if include is None or i in include]
         conn = get_db()
         for i in idxs:
             it = card["items"][i]
-            servings = num(body.get("servings", {}).get(str(i)), it.get("servings_logged", 1)) if isinstance(body.get("servings"), dict) else num(it.get("servings_logged"), 1)
+            servings = (
+                num(body.get("servings", {}).get(str(i)), it.get("servings_logged", 1))
+                if isinstance(body.get("servings"), dict)
+                else num(it.get("servings_logged"), 1)
+            )
             it = dict(it, servings_logged=servings)
             tot = _coach_item_totals(it)
             conn.execute(
                 "INSERT INTO diary_entries(person, date, meal, name, brand, serving_qty, serving_unit, servings_logged, "
                 f"calories, protein, carbs, fat, {', '.join(NUTRIENT_COLS)}, source) "
                 f"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,{','.join('?' * len(NUTRIENT_COLS))},?)",
-                (person, date, meal, it["name"], it.get("brand"), num(it.get("serving_qty"), 1),
-                 it.get("serving_unit") or "serving", servings, tot["calories"], tot["protein"], tot["carbs"], tot["fat"])
-                + tuple(tot[c] for c in NUTRIENT_COLS) + (it.get("source") or "coach",),
+                (
+                    person,
+                    date,
+                    meal,
+                    it["name"],
+                    it.get("brand"),
+                    num(it.get("serving_qty"), 1),
+                    it.get("serving_unit") or "serving",
+                    servings,
+                    tot["calories"],
+                    tot["protein"],
+                    tot["carbs"],
+                    tot["fat"],
+                )
+                + tuple(tot[c] for c in NUTRIENT_COLS)
+                + (it.get("source") or "coach",),
             )
         conn.commit()
         conn.close()
         card.update(status="logged", meal=meal, date=date, logged_items=idxs)
         self._coach_set_card(person, mid, card)
         self._json({"ok": True, "logged": len(idxs)})
+
+    def h_post_coach_log_exercise(self, body):
+        person = self._coach_person(body)
+        mid = int(num(body.get("message_id"), 0))
+        card = self._coach_card(person, mid, "exercise_proposal") if person else None
+        if not card:
+            return self._error("card not found", 404)
+        if card.get("status") == "logged":
+            return self._error("already logged")
+        date = (
+            body.get("date")
+            if re.match(r"^\d{4}-\d{2}-\d{2}$", str(body.get("date") or ""))
+            else card["date"]
+        )
+        include = body.get("include")
+        durations = body.get("durations") if isinstance(body.get("durations"), dict) else {}
+        w_lb = float(card.get("weight_lb") or (_coach_latest_weight(person) or (None, 220.0))[1] or 220.0)
+        w_kg = w_lb * 0.453592
+        idxs = [i for i in range(len(card["items"])) if include is None or i in include]
+        conn = get_db()
+        for i in idxs:
+            it = card["items"][i]
+            dur = num(durations.get(str(i)), it.get("duration_min", 0))
+            if dur <= 0:
+                continue
+            met = float(it.get("met") or _estimate_met(it["activity"]))
+            kcal = round((met * 3.5 * w_kg / 200.0) * dur, 2)
+            conn.execute(
+                "INSERT INTO exercise_entries(person, date, activity, duration_min, calories_burned) VALUES (?,?,?,?,?)",
+                (person, date, it["activity"], dur, kcal),
+            )
+            it["duration_min"] = dur
+            it["calories_burned"] = kcal
+        conn.commit()
+        conn.close()
+        card["status"] = "logged"
+        card["date"] = date
+        self._coach_set_card(person, mid, card)
+        self._json({"ok": True})
 
     def h_post_coach_apply_targets(self, body):
         person = self._coach_person(body)
@@ -2183,14 +3115,26 @@ class CoachHandlers:
         old_cal = goals.get("calories") or 0
         conn = get_db()
         conn.execute("INSERT OR IGNORE INTO goals(person) VALUES (?)", (person,))
-        conn.execute("UPDATE goals SET calories=?, protein=?, carbs=?, fat=?, sodium=? WHERE person=?",
-                     (card["calories"], card["protein"], card["carbs"], card["fat"], card["sodium"], person))
+        conn.execute(
+            "UPDATE goals SET calories=?, protein=?, carbs=?, fat=?, sodium=? WHERE person=?",
+            (
+                card["calories"],
+                card["protein"],
+                card["carbs"],
+                card["fat"],
+                card["sodium"],
+                person,
+            ),
+        )
         # keep any per-meal calorie split proportional to the new total
         splits = {m: goals.get(f"{m}_cal") for m in MEALS if goals.get(f"{m}_cal")}
         if splits and old_cal:
             ratio = card["calories"] / old_cal
             for m, v in splits.items():
-                conn.execute(f"UPDATE goals SET {m}_cal=? WHERE person=?", (round(v * ratio / 10) * 10, person))
+                conn.execute(
+                    f"UPDATE goals SET {m}_cal=? WHERE person=?",
+                    (round(v * ratio / 10) * 10, person),
+                )
         conn.commit()
         conn.close()
         card["status"] = "applied"
@@ -2201,9 +3145,16 @@ class CoachHandlers:
         person = self._coach_person(body)
         mid = int(num(body.get("message_id"), 0))
         conn = get_db()
-        row = conn.execute("SELECT kind, payload FROM coach_messages WHERE id=? AND person=?", (mid, person)).fetchone()
+        row = conn.execute(
+            "SELECT kind, payload FROM coach_messages WHERE id=? AND person=?",
+            (mid, person),
+        ).fetchone()
         conn.close()
-        if not row or not row["payload"] or row["kind"] not in ("log_proposal", "targets"):
+        if (
+            not row
+            or not row["payload"]
+            or row["kind"] not in ("log_proposal", "exercise_proposal", "targets")
+        ):
             return self._error("card not found", 404)
         card = json.loads(row["payload"])
         if card.get("status") == "pending":
@@ -2218,17 +3169,30 @@ class CoachHandlers:
         prof = _coach_load(person)
         notes = prof["profile"]["notes"] if prof else []
         _coach_save(person, "intake", {"answers": {}, "notes": notes})
-        _coach_add_message(person, "user", "(I'd like to redo my intake from the start.)")
+        _coach_add_message(
+            person, "user", "(I'd like to redo my intake from the start.)"
+        )
         self._json({"ok": True})
 
     def h_post_coach_checkin(self, body):
         person = self._coach_person(body)
         kind = body.get("kind")
         today = body.get("client_date") or datetime.date.today().isoformat()
-        if not person or kind not in ("evening", "weekly") or not re.match(r"^\d{4}-\d{2}-\d{2}$", today):
+        if (
+            not person
+            or kind not in ("evening", "weekly")
+            or not re.match(r"^\d{4}-\d{2}-\d{2}$", today)
+        ):
             return self._error("invalid payload")
-        res = _coach_checkin(person, kind, today, force=bool(body.get("force")), record=not body.get("dry"))
+        res = _coach_checkin(
+            person,
+            kind,
+            today,
+            force=bool(body.get("force")),
+            record=not body.get("dry"),
+        )
         self._json(res or {"skip": True})
+
 
 # ---- nutrition-label photos (added 2026-11-10) ----
 # The vision model only TRANSCRIBES the printed panel; the app does every
@@ -2236,21 +3200,37 @@ class CoachHandlers:
 # macros sanity check that catches misreads), and the person confirms the
 # numbers on a card before anything is logged.
 LABEL_FIELDS = {
-    "product_name": "string", "serving_size": "string", "servings_per_container": "number",
-    "calories": "number", "total_fat_g": "number", "saturated_fat_g": "number", "trans_fat_g": "number",
-    "cholesterol_mg": "number", "sodium_mg": "number", "total_carbs_g": "number", "fiber_g": "number",
-    "total_sugars_g": "number", "added_sugars_g": "number", "protein_g": "number",
+    "product_name": "string",
+    "serving_size": "string",
+    "servings_per_container": "number",
+    "calories": "number",
+    "total_fat_g": "number",
+    "saturated_fat_g": "number",
+    "trans_fat_g": "number",
+    "cholesterol_mg": "number",
+    "sodium_mg": "number",
+    "total_carbs_g": "number",
+    "fiber_g": "number",
+    "total_sugars_g": "number",
+    "added_sugars_g": "number",
+    "protein_g": "number",
     "calories_per_container": "number",
 }
 # Nutrient fields that get rescaled if the model copied the per-container column.
-LABEL_NUTRIENTS = [k for k, t in LABEL_FIELDS.items()
-                   if t == "number" and k not in ("servings_per_container", "calories_per_container")]
+LABEL_NUTRIENTS = [
+    k
+    for k, t in LABEL_FIELDS.items()
+    if t == "number" and k not in ("servings_per_container", "calories_per_container")
+]
 LABEL_FILE_RE = re.compile(r"^coachlabel_[A-Za-z0-9_-]{1,40}_[0-9a-f]{12}\.jpg$")
 
 
 def _coach_read_label(image_b64, timeout=240):
-    schema = {"type": "object", "properties": {k: {"type": [t, "null"]} for k, t in LABEL_FIELDS.items()},
-              "required": list(LABEL_FIELDS)}
+    schema = {
+        "type": "object",
+        "properties": {k: {"type": [t, "null"]} for k, t in LABEL_FIELDS.items()},
+        "required": list(LABEL_FIELDS),
+    }
     prompt = (
         "This photo should show a food package's Nutrition Facts label. Transcribe it exactly as printed, "
         "PER SERVING, as JSON with these keys: " + ", ".join(LABEL_FIELDS) + ". "
@@ -2261,11 +3241,20 @@ def _coach_read_label(image_b64, timeout=240):
         "label has one, else null. Numbers only, no units. Use null for anything you cannot clearly read -- "
         "never guess. If there is no nutrition label in the photo, return all nulls."
     )
-    body = {"model": OLLAMA_VISION_MODEL, "stream": False, "think": False, "format": schema,
-            "options": {"temperature": 0},
-            "messages": [{"role": "user", "content": prompt, "images": [image_b64]}]}
-    req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=json.dumps(body).encode(), method="POST",
-                                  headers={"Content-Type": "application/json"})
+    body = {
+        "model": OLLAMA_VISION_MODEL,
+        "stream": False,
+        "think": False,
+        "format": schema,
+        "options": {"temperature": 0},
+        "messages": [{"role": "user", "content": prompt, "images": [image_b64]}],
+    }
+    req = urllib.request.Request(
+        f"{OLLAMA_URL}/api/chat",
+        data=json.dumps(body).encode(),
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read())
     raw = (data.get("message") or {}).get("content") or "{}"
@@ -2287,7 +3276,11 @@ def _coach_read_label(image_b64, timeout=240):
     # Guard: on dual-column labels the model sometimes copies the per-container
     # column as "per serving" (2026-11-11: a 3-serving wrap logged at 3x 1140 kcal).
     # If per-serving calories equal the container total, rescale everything.
-    spc, cal, cpc = label.get("servings_per_container"), label.get("calories"), label.get("calories_per_container")
+    spc, cal, cpc = (
+        label.get("servings_per_container"),
+        label.get("calories"),
+        label.get("calories_per_container"),
+    )
     label["rescaled_from_container"] = False
     if spc and spc > 1.05 and cal and cpc and abs(cal - cpc) <= max(5, 0.03 * cpc):
         for k in LABEL_NUTRIENTS:
@@ -2302,55 +3295,114 @@ def _coach_label_checks(label, servings, goals):
     checks = []
     mb = _coach_meal_budget(goals) or {}
     s = servings
+
     def tot(k):
         v = label.get(k)
         return None if v is None else v * s
+
     if label.get("rescaled_from_container"):
-        checks.append(("warn", "The photo read the per-container column, so I divided by the servings per "
-                               "container. Check these against the label's Per serving column."))
+        checks.append(
+            (
+                "warn",
+                "The photo read the per-container column, so I divided by the servings per "
+                "container. Check these against the label's Per serving column.",
+            )
+        )
     spc = label.get("servings_per_container")
     if spc and spc > 1.05:
-        whole = f"{label['calories'] * spc:.0f} kcal" if label.get("calories") is not None else "more than one serving"
-        checks.append(("warn" if s < spc - 0.05 else "info",
-                       f"The package is {spc:g} servings. The whole thing is {whole}."
-                       + (" The card below counts the whole package." if abs(s - spc) < 0.05 else "")))
+        whole = (
+            f"{label['calories'] * spc:.0f} kcal"
+            if label.get("calories") is not None
+            else "more than one serving"
+        )
+        checks.append(
+            (
+                "warn" if s < spc - 0.05 else "info",
+                f"The package is {spc:g} servings. The whole thing is {whole}."
+                + (
+                    " The card below counts the whole package."
+                    if abs(s - spc) < 0.05
+                    else ""
+                ),
+            )
+        )
     cal = tot("calories")
     if cal is not None and mb.get("calories"):
-        checks.append(("ok" if cal <= mb["calories"] * 1.1 else "warn",
-                       f"{cal:.0f} kcal against your ~{mb['calories']} kcal meal budget."))
+        checks.append(
+            (
+                "ok" if cal <= mb["calories"] * 1.1 else "warn",
+                f"{cal:.0f} kcal against your ~{mb['calories']} kcal meal budget.",
+            )
+        )
     p = tot("protein_g")
     if p is not None and mb.get("protein"):
-        checks.append(("ok" if p >= mb["protein"] * 0.7 else "warn",
-                       f"{p:.0f}g protein (aim for {mb['protein']}g+ per meal)."))
+        checks.append(
+            (
+                "ok" if p >= mb["protein"] * 0.7 else "warn",
+                f"{p:.0f}g protein (aim for {mb['protein']}g+ per meal).",
+            )
+        )
     c = tot("total_carbs_g")
     if c is not None and mb.get("carbs"):
         fiber = tot("fiber_g")
-        checks.append(("ok" if c <= mb["carbs"] * 1.1 else "warn",
-                       f"{c:.0f}g carbs (meal budget about {mb['carbs']}g)" + (f", {fiber:.0f}g fiber." if fiber is not None else ".")))
+        checks.append(
+            (
+                "ok" if c <= mb["carbs"] * 1.1 else "warn",
+                f"{c:.0f}g carbs (meal budget about {mb['carbs']}g)"
+                + (f", {fiber:.0f}g fiber." if fiber is not None else "."),
+            )
+        )
     na = tot("sodium_mg")
     if na is not None:
         limit = min(goals.get("sodium") or 2300, 2300)
-        checks.append(("ok" if na <= mb.get("sodium", 760) * 1.1 else "warn",
-                       f"{na:.0f}mg sodium, {100 * na / limit:.0f}% of your daily {limit:.0f}mg."))
+        checks.append(
+            (
+                "ok" if na <= mb.get("sodium", 760) * 1.1 else "warn",
+                f"{na:.0f}mg sodium, {100 * na / limit:.0f}% of your daily {limit:.0f}mg.",
+            )
+        )
     added = tot("added_sugars_g")
     if added is not None and added >= 10:
         checks.append(("warn", f"{added:.0f}g added sugar."))
     # misread guard: printed calories should be close to 4P + 4C + 9F
-    if all(label.get(k) is not None for k in ("calories", "protein_g", "total_carbs_g", "total_fat_g")) and label["calories"] > 20:
-        est = 4 * label["protein_g"] + 4 * label["total_carbs_g"] + 9 * label["total_fat_g"]
+    if (
+        all(
+            label.get(k) is not None
+            for k in ("calories", "protein_g", "total_carbs_g", "total_fat_g")
+        )
+        and label["calories"] > 20
+    ):
+        est = (
+            4 * label["protein_g"]
+            + 4 * label["total_carbs_g"]
+            + 9 * label["total_fat_g"]
+        )
         if abs(est - label["calories"]) / label["calories"] > 0.25:
-            checks.append(("warn", "These numbers don't quite add up, so the photo may have been misread. "
-                                   "Check them against the label before logging."))
+            checks.append(
+                (
+                    "warn",
+                    "These numbers don't quite add up, so the photo may have been misread. "
+                    "Check them against the label before logging.",
+                )
+            )
     return checks
 
 
 def _coach_label_summary(p):
     lb = p.get("label") or {}
-    parts = [f"{lb.get('product_name') or 'unnamed product'}, serving {lb.get('serving_size') or '?'}, "
-             f"{lb.get('servings_per_container') or '?'} servings per container; per serving:"]
-    for k, unit in (("calories", " kcal"), ("protein_g", "g protein"), ("total_carbs_g", "g carbs"),
-                    ("fiber_g", "g fiber"), ("total_fat_g", "g fat"), ("sodium_mg", "mg sodium"),
-                    ("added_sugars_g", "g added sugar")):
+    parts = [
+        f"{lb.get('product_name') or 'unnamed product'}, serving {lb.get('serving_size') or '?'}, "
+        f"{lb.get('servings_per_container') or '?'} servings per container; per serving:"
+    ]
+    for k, unit in (
+        ("calories", " kcal"),
+        ("protein_g", "g protein"),
+        ("total_carbs_g", "g carbs"),
+        ("fiber_g", "g fiber"),
+        ("total_fat_g", "g fat"),
+        ("sodium_mg", "mg sodium"),
+        ("added_sugars_g", "g added sugar"),
+    ):
         if lb.get(k) is not None:
             parts.append(f"{lb[k]:g}{unit}")
     checks = "; ".join(t for _, t in p.get("checks", []))
@@ -2366,9 +3418,17 @@ def _coach_label_comment(person, prof, today, card, note):
         "a better kind of thing to grab instead or what to pair it with. No markdown.\n\n"
         f"CLIENT FILE:\n{_coach_file_text(person, prof)}\n\n{COACH_RULES}"
     )
-    msg = f"Label: {_coach_label_summary(card)}" + (f"\nThey said: {note}" if note else "")
-    resp = _coach_chat([{"role": "user", "content": [{"type": "text", "text": msg}]}], system=system, timeout=180)
-    text = "\n".join(b["text"] for b in resp.get("content", []) if b.get("type") == "text")
+    msg = f"Label: {_coach_label_summary(card)}" + (
+        f"\nThey said: {note}" if note else ""
+    )
+    resp = _coach_chat(
+        [{"role": "user", "content": [{"type": "text", "text": msg}]}],
+        system=system,
+        timeout=180,
+    )
+    text = "\n".join(
+        b["text"] for b in resp.get("content", []) if b.get("type") == "text"
+    )
     return re.sub(r"<think>.*?</think>|\*\*", "", text, flags=re.S).strip()
 
 
@@ -2390,39 +3450,73 @@ class CoachLabelHandlers:
         filename = f"coachlabel_{person}_{uuid.uuid4().hex[:12]}.jpg"
         with open(os.path.join(PHOTOS_DIR, filename), "wb") as f:
             f.write(raw)
-        prof = _coach_load(person) or {"status": "intake", "profile": {"answers": {}, "notes": []}}
+        prof = _coach_load(person) or {
+            "status": "intake",
+            "profile": {"answers": {}, "notes": []},
+        }
         try:
             label = _coach_read_label(base64.b64encode(raw).decode())
         except urllib.error.HTTPError as e:
             return self._error(f"local AI error: {e.read().decode()[:300]}", 502)
         except (urllib.error.URLError, TimeoutError) as e:
-            return self._error(f"Couldn't reach the local AI (is your Ollama host reachable?): {e}", 502)
+            return self._error(f"Couldn't reach the local AI (is Ollama running?): {e}", 502)
 
-        _coach_add_message(person, "user", note or "Can you check this label?", "chat", {"image": filename})
+        _coach_add_message(
+            person,
+            "user",
+            note or "Can you check this label?",
+            "chat",
+            {"image": filename},
+        )
         if label.get("calories") is None:
-            _coach_add_message(person, "assistant",
-                               "I couldn't read a Nutrition Facts panel in that photo. Try again with the label "
-                               "flat, filling most of the frame, in good light and without glare.")
+            _coach_add_message(
+                person,
+                "assistant",
+                "I couldn't read a Nutrition Facts panel in that photo. Try again with the label "
+                "flat, filling most of the frame, in good light and without glare.",
+            )
             return self.h_get_coach({"person": [person]})
 
         goals = _coach_goals(person)
         spc = label.get("servings_per_container")
-        servings = spc if spc and 1.05 < spc <= 3 else 1  # a 2-serving deli sandwich gets eaten whole
+        servings = (
+            spc if spc and 1.05 < spc <= 3 else 1
+        )  # a 2-serving deli sandwich gets eaten whole
         item = {k: 0 for k in ["calories", "protein", "carbs", "fat"] + NUTRIENT_COLS}
         item.update(
-            name=label.get("product_name") or "Food from label photo", brand=None, serving_qty=1,
-            serving_unit=(label.get("serving_size") or "serving")[:60], servings_logged=servings, source="label",
-            calories=label["calories"], protein=label.get("protein_g") or 0, carbs=label.get("total_carbs_g") or 0,
-            fat=label.get("total_fat_g") or 0, sodium=label.get("sodium_mg") or 0, sugar=label.get("total_sugars_g") or 0,
-            fiber=label.get("fiber_g") or 0, cholesterol=label.get("cholesterol_mg") or 0,
-            saturated_fat=label.get("saturated_fat_g") or 0, trans_fat=label.get("trans_fat_g") or 0,
-            portion_note="from your label photo" + (f", whole package ({servings:g} servings)" if servings > 1 else ""),
+            name=label.get("product_name") or "Food from label photo",
+            brand=None,
+            serving_qty=1,
+            serving_unit=(label.get("serving_size") or "serving")[:60],
+            servings_logged=servings,
+            source="label",
+            calories=label["calories"],
+            protein=label.get("protein_g") or 0,
+            carbs=label.get("total_carbs_g") or 0,
+            fat=label.get("total_fat_g") or 0,
+            sodium=label.get("sodium_mg") or 0,
+            sugar=label.get("total_sugars_g") or 0,
+            fiber=label.get("fiber_g") or 0,
+            cholesterol=label.get("cholesterol_mg") or 0,
+            saturated_fat=label.get("saturated_fat_g") or 0,
+            trans_fat=label.get("trans_fat_g") or 0,
+            portion_note="from your label photo"
+            + (f", whole package ({servings:g} servings)" if servings > 1 else ""),
         )
         hour = body.get("client_hour")
-        card = {"meal": _coach_guess_meal(note, int(hour) if isinstance(hour, (int, float)) else None),
-                "date": today, "items": [item], "unresolved": [], "status": "pending",
-                "label": label, "image": filename, "checks": _coach_label_checks(label, servings, goals),
-                "description": "label photo"}
+        card = {
+            "meal": _coach_guess_meal(
+                note, int(hour) if isinstance(hour, (int, float)) else None
+            ),
+            "date": today,
+            "items": [item],
+            "unresolved": [],
+            "status": "pending",
+            "label": label,
+            "image": filename,
+            "checks": _coach_label_checks(label, servings, goals),
+            "description": "label photo",
+        }
         try:
             comment = _coach_label_comment(person, prof, today, card, note)
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
@@ -2433,7 +3527,11 @@ class CoachLabelHandlers:
     def h_get_coach_photo(self, qs):
         person = safe_name((qs.get("person") or [""])[0])
         name = (qs.get("file") or [""])[0]
-        if not person or not LABEL_FILE_RE.match(name) or not name.startswith(f"coachlabel_{person}_"):
+        if (
+            not person
+            or not LABEL_FILE_RE.match(name)
+            or not name.startswith(f"coachlabel_{person}_")
+        ):
             self.send_response(404)
             self.end_headers()
             return
@@ -2482,9 +3580,13 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         path = parsed.path
 
         if path in ("/", "/index.html"):
-            self._file(os.path.join(STATIC_DIR, "index.html"), "text/html; charset=utf-8")
+            self._file(
+                os.path.join(STATIC_DIR, "index.html"), "text/html; charset=utf-8"
+            )
         elif path == "/zxing.min.js":
-            self._file(os.path.join(STATIC_DIR, "zxing.min.js"), "application/javascript")
+            self._file(
+                os.path.join(STATIC_DIR, "zxing.min.js"), "application/javascript"
+            )
         elif path == "/api/people":
             self.h_get_people()
         elif path == "/api/weight":
@@ -2529,6 +3631,12 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self.h_get_coach_photo(qs)
         elif path == "/api/badges":
             self.h_get_badges(qs)
+        elif path == "/api/meal-combos":
+            self.h_get_meal_combos(qs)
+        elif path == "/api/glucose":
+            self.h_get_glucose(qs)
+        elif path == "/api/doctor-summary":
+            self.h_get_doctor_summary(qs)
         elif path == "/api/food-search":
             self.h_food_search(qs)
         elif path.startswith("/api/barcode/"):
@@ -2582,6 +3690,8 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self.h_post_coach_label(body)
         elif path == "/api/coach/log":
             self.h_post_coach_log(body)
+        elif path == "/api/coach/log-exercise":
+            self.h_post_coach_log_exercise(body)
         elif path == "/api/coach/apply-targets":
             self.h_post_coach_apply_targets(body)
         elif path == "/api/coach/dismiss":
@@ -2602,6 +3712,36 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self.h_post_medication_log(body)
         elif path == "/api/sleep":
             self.h_post_sleep(body)
+        elif path == "/api/exercise/repeat":
+            self.h_post_exercise_repeat(body)
+        elif path == "/api/meal-combos":
+            self.h_post_meal_combo(body)
+        elif path == "/api/meal-combos/log":
+            self.h_post_meal_combo_log(body)
+        elif path == "/api/glucose":
+            self.h_post_glucose(body)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def do_PUT(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        try:
+            body = self._body_json()
+        except json.JSONDecodeError:
+            self._error("bad json")
+            return
+        if path == "/api/diary":
+            self.h_put_diary(body)
+        elif path == "/api/exercise":
+            self.h_put_exercise(body)
+        elif path == "/api/bp":
+            self.h_put_bp(body)
+        elif path == "/api/sleep":
+            self.h_put_sleep(body)
+        elif path == "/api/glucose":
+            self.h_put_glucose(body)
         else:
             self.send_response(404)
             self.end_headers()
@@ -2633,6 +3773,10 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self.h_delete_medication_log(qs)
         elif path == "/api/sleep":
             self.h_delete_sleep(qs)
+        elif path == "/api/meal-combos":
+            self.h_delete_meal_combo(qs)
+        elif path == "/api/glucose":
+            self.h_delete_glucose(qs)
         else:
             self.send_response(404)
             self.end_headers()
@@ -2661,16 +3805,26 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             return self._error("invalid person")
         conn = get_db()
         rows = conn.execute(
-            "SELECT date, lb, photo_filename FROM weight_entries WHERE person=? ORDER BY date", (person,)
+            "SELECT date, lb, photo_filename FROM weight_entries WHERE person=? ORDER BY date",
+            (person,),
         ).fetchall()
         conn.close()
-        self._json([{"date": r["date"], "lb": r["lb"], "has_photo": bool(r["photo_filename"])} for r in rows])
+        self._json(
+            [
+                {
+                    "date": r["date"],
+                    "lb": r["lb"],
+                    "has_photo": bool(r["photo_filename"]),
+                }
+                for r in rows
+            ]
+        )
 
     def h_post_weight(self, body):
         person = safe_name(body.get("person", ""))
         date = body.get("date", "")
         lb = num(body.get("lb"), None)
-        if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", date) or lb is None:
+        if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", date) or lb is None or not 0 < lb < 1000:
             return self._error("invalid payload")
         conn = get_db()
         conn.execute(
@@ -2689,16 +3843,17 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             return self._error("invalid params")
         conn = get_db()
         row = conn.execute(
-            "SELECT photo_filename FROM weight_entries WHERE person=? AND date=?", (person, date)
+            "SELECT photo_filename FROM weight_entries WHERE person=? AND date=?",
+            (person, date),
         ).fetchone()
-        conn.execute("DELETE FROM weight_entries WHERE person=? AND date=?", (person, date))
+        conn.execute(
+            "DELETE FROM weight_entries WHERE person=? AND date=?", (person, date)
+        )
         conn.commit()
         conn.close()
         if row and row["photo_filename"]:
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(os.path.join(PHOTOS_DIR, row["photo_filename"]))
-            except OSError:
-                pass
         self._json({"ok": True})
 
     # ---------- weight photo ----------
@@ -2752,19 +3907,31 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             return self._error("invalid params")
         conn = get_db()
         conn.execute(
-            "UPDATE weight_entries SET photo_filename=NULL WHERE person=? AND date=?", (person, date)
+            "UPDATE weight_entries SET photo_filename=NULL WHERE person=? AND date=?",
+            (person, date),
         )
         conn.commit()
         conn.close()
-        try:
+        with contextlib.suppress(OSError):
             os.remove(os.path.join(PHOTOS_DIR, f"{person}_{date}.jpg"))
-        except OSError:
-            pass
         self._json({"ok": True})
 
     # ---------- goals ----------
-    GOAL_COLS = (["calories", "protein", "carbs", "fat", "sodium", "water_oz", "height_in", "age"]
-                 + EXTRA_NUTRIENTS + [f"{m}_cal" for m in MEALS])
+    GOAL_COLS = (
+        [
+            "calories",
+            "protein",
+            "carbs",
+            "fat",
+            "sodium",
+            "water_oz",
+            "height_in",
+            "age",
+            "eat_back_exercise",
+        ]
+        + EXTRA_NUTRIENTS
+        + [f"{m}_cal" for m in MEALS]
+    )
     GOAL_TEXT_COLS = ["equipment", "workout_time", "conditions"]
 
     def h_get_goals(self, qs):
@@ -2773,7 +3940,8 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             return self._error("invalid person")
         conn = get_db()
         row = conn.execute(
-            f"SELECT {', '.join(self.GOAL_COLS + self.GOAL_TEXT_COLS)} FROM goals WHERE person=?", (person,)
+            f"SELECT {', '.join(self.GOAL_COLS + self.GOAL_TEXT_COLS)} FROM goals WHERE person=?",
+            (person,),
         ).fetchone()
         conn.close()
         self._json(dict(row) if row else None)
@@ -2823,9 +3991,17 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             "INSERT INTO custom_foods(person, name, brand, serving_qty, serving_unit, "
             f"calories, protein, carbs, fat, {', '.join(NUTRIENT_COLS)}) "
             f"VALUES (?,?,?,?,?,?,?,?,?,{','.join('?' * len(NUTRIENT_COLS))})",
-            (person, name, body.get("brand"), num(body.get("serving_qty"), 1),
-             body.get("serving_unit") or "serving", num(body.get("calories")),
-             num(body.get("protein")), num(body.get("carbs")), num(body.get("fat")))
+            (
+                person,
+                name,
+                body.get("brand"),
+                num(body.get("serving_qty"), 1),
+                body.get("serving_unit") or "serving",
+                num(body.get("calories")),
+                num(body.get("protein")),
+                num(body.get("carbs")),
+                num(body.get("fat")),
+            )
             + nutrient_vals,
         )
         conn.commit()
@@ -2839,7 +4015,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if not person or not food_id.isdigit():
             return self._error("invalid params")
         conn = get_db()
-        conn.execute("DELETE FROM custom_foods WHERE id=? AND person=?", (food_id, person))
+        conn.execute(
+            "DELETE FROM custom_foods WHERE id=? AND person=?", (food_id, person)
+        )
         conn.commit()
         conn.close()
         self._json({"ok": True})
@@ -2854,7 +4032,8 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         rows = conn.execute(
             "SELECT id, meal, name, brand, serving_qty, serving_unit, servings_logged, "
             f"calories, protein, carbs, fat, {', '.join(NUTRIENT_COLS)} FROM diary_entries "
-            "WHERE person=? AND date=? ORDER BY id", (person, date)
+            "WHERE person=? AND date=? ORDER BY id",
+            (person, date),
         ).fetchall()
         conn.close()
         self._json([dict(r) for r in rows])
@@ -2875,11 +4054,22 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             f"serving_unit, servings_logged, calories, protein, carbs, fat, "
             f"{', '.join(NUTRIENT_COLS)}, source) "
             f"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,{','.join('?' * len(NUTRIENT_COLS))},?)",
-            (person, date, meal, name, body.get("brand"),
-             num(body.get("serving_qty"), 1), body.get("serving_unit") or "serving",
-             num(body.get("servings_logged"), 1), num(body.get("calories")),
-             num(body.get("protein")), num(body.get("carbs")), num(body.get("fat")))
-            + nutrient_vals + (body.get("source"),),
+            (
+                person,
+                date,
+                meal,
+                name,
+                body.get("brand"),
+                num(body.get("serving_qty"), 1),
+                body.get("serving_unit") or "serving",
+                num(body.get("servings_logged"), 1),
+                num(body.get("calories")),
+                num(body.get("protein")),
+                num(body.get("carbs")),
+                num(body.get("fat")),
+            )
+            + nutrient_vals
+            + (body.get("source"),),
         )
         conn.commit()
         conn.close()
@@ -2891,7 +4081,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if not person or not entry_id.isdigit():
             return self._error("invalid params")
         conn = get_db()
-        conn.execute("DELETE FROM diary_entries WHERE id=? AND person=?", (entry_id, person))
+        conn.execute(
+            "DELETE FROM diary_entries WHERE id=? AND person=?", (entry_id, person)
+        )
         conn.commit()
         conn.close()
         self._json({"ok": True})
@@ -2904,7 +4096,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             limit = min(max(int((qs.get("limit") or ["12"])[0]), 1), 50)
         except ValueError:
             limit = 12
-        nutrient_select = ", ".join(f"{c}/servings_logged AS {c}" for c in NUTRIENT_COLS)
+        nutrient_select = ", ".join(
+            f"{c}/servings_logged AS {c}" for c in NUTRIENT_COLS
+        )
         conn = get_db()
         rows = conn.execute(
             "SELECT name, brand, serving_qty, serving_unit, "
@@ -2937,12 +4131,21 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             (person, f"-{days} days"),
         ).fetchall()
         conn.close()
-        self._json([
-            {"date": r["date"], "calories": r["c"], "protein": r["p"],
-             "carbs": r["cb"], "fat": r["f"], "sodium": r["na"],
-             "sugar": r["sg"], "fiber": r["fb"]}
-            for r in rows
-        ])
+        self._json(
+            [
+                {
+                    "date": r["date"],
+                    "calories": r["c"],
+                    "protein": r["p"],
+                    "carbs": r["cb"],
+                    "fat": r["f"],
+                    "sodium": r["na"],
+                    "sugar": r["sg"],
+                    "fiber": r["fb"],
+                }
+                for r in rows
+            ]
+        )
 
     # ---------- meal planning ----------
     def h_get_plan(self, qs):
@@ -2963,11 +4166,15 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         for r in rows:
             d = dict(r)
             try:
-                d["ingredients"] = json.loads(d["ingredients"]) if d["ingredients"] else []
+                d["ingredients"] = (
+                    json.loads(d["ingredients"]) if d["ingredients"] else []
+                )
             except (json.JSONDecodeError, TypeError):
                 d["ingredients"] = []
             try:
-                d["instructions"] = json.loads(d["instructions"]) if d["instructions"] else []
+                d["instructions"] = (
+                    json.loads(d["instructions"]) if d["instructions"] else []
+                )
             except (json.JSONDecodeError, TypeError):
                 d["instructions"] = []
             out.append(d)
@@ -2986,7 +4193,8 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         ingredients = body.get("ingredients")
         ingredients_json = (
             json.dumps([i for i in ingredients if isinstance(i, str) and i.strip()])
-            if isinstance(ingredients, list) else None
+            if isinstance(ingredients, list)
+            else None
         )
         conn = get_db()
         conn.execute(
@@ -2994,11 +4202,23 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             f"serving_unit, servings_planned, calories, protein, carbs, fat, ingredients, "
             f"{', '.join(NUTRIENT_COLS)}, source) "
             f"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,{','.join('?' * len(NUTRIENT_COLS))},?)",
-            (person, date, meal, name, body.get("brand"),
-             num(body.get("serving_qty"), 1), body.get("serving_unit") or "serving",
-             num(body.get("servings_planned"), 1), num(body.get("calories")),
-             num(body.get("protein")), num(body.get("carbs")), num(body.get("fat")), ingredients_json)
-            + nutrient_vals + (body.get("source"),),
+            (
+                person,
+                date,
+                meal,
+                name,
+                body.get("brand"),
+                num(body.get("serving_qty"), 1),
+                body.get("serving_unit") or "serving",
+                num(body.get("servings_planned"), 1),
+                num(body.get("calories")),
+                num(body.get("protein")),
+                num(body.get("carbs")),
+                num(body.get("fat")),
+                ingredients_json,
+            )
+            + nutrient_vals
+            + (body.get("source"),),
         )
         conn.commit()
         conn.close()
@@ -3010,7 +4230,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if not person or not entry_id.isdigit():
             return self._error("invalid params")
         conn = get_db()
-        conn.execute("DELETE FROM planned_meals WHERE id=? AND person=?", (entry_id, person))
+        conn.execute(
+            "DELETE FROM planned_meals WHERE id=? AND person=?", (entry_id, person)
+        )
         conn.commit()
         conn.close()
         self._json({"ok": True})
@@ -3047,10 +4269,18 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             items = []
             if r["ingredients"]:
                 try:
-                    items = [i for i in json.loads(r["ingredients"]) if isinstance(i, str) and i.strip()]
+                    items = [
+                        i
+                        for i in json.loads(r["ingredients"])
+                        if isinstance(i, str) and i.strip()
+                    ]
                 except (json.JSONDecodeError, TypeError):
                     items = []
-            keys = [(i.strip(), None) for i in items] if items else [(r["name"], r["brand"])]
+            keys = (
+                [(i.strip(), None) for i in items]
+                if items
+                else [(r["name"], r["brand"])]
+            )
             for name, brand in keys:
                 simplified = _simplify_shopping_line(name)
                 if simplified:
@@ -3060,7 +4290,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
                 counts[k] = counts.get(k, 0) + 1
 
         try:
-            existing = {_normalize_shopping_label(s) for s in _ha_get_active_shopping_items()}
+            existing = {
+                _normalize_shopping_label(s) for s in _ha_get_active_shopping_items()
+            }
         except (urllib.error.URLError, TimeoutError) as e:
             return self._error(f"could not reach Home Assistant: {e}", 502)
 
@@ -3089,7 +4321,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
                 errors.append(str(e))
         if errors and added == 0 and not skipped:
             return self._error(f"could not reach Home Assistant: {errors[0]}", 502)
-        self._json({"ok": True, "added": added, "skipped": len(skipped), "errors": errors})
+        self._json(
+            {"ok": True, "added": added, "skipped": len(skipped), "errors": errors}
+        )
 
     def h_post_shopping_list_add_item(self, body):
         person = safe_name(body.get("person", ""))
@@ -3105,7 +4339,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if count > 1:
             label += f" x{count}"
         try:
-            existing = {_normalize_shopping_label(s) for s in _ha_get_active_shopping_items()}
+            existing = {
+                _normalize_shopping_label(s) for s in _ha_get_active_shopping_items()
+            }
         except (urllib.error.URLError, TimeoutError) as e:
             return self._error(f"could not reach Home Assistant: {e}", 502)
         if _normalize_shopping_label(label) in existing:
@@ -3140,7 +4376,12 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         existing_instructions = parsed("instructions")
         if existing_ingredients and existing_instructions:
             conn.close()
-            return self._json({"ingredients": existing_ingredients, "instructions": existing_instructions})
+            return self._json(
+                {
+                    "ingredients": existing_ingredients,
+                    "instructions": existing_instructions,
+                }
+            )
         if not OLLAMA_URL:
             conn.close()
             return self._error("local AI isn't configured on this server", 501)
@@ -3163,7 +4404,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             params.append(json.dumps(instructions))
         if updates:
             params.append(entry_id)
-            conn.execute(f"UPDATE planned_meals SET {', '.join(updates)} WHERE id=?", params)
+            conn.execute(
+                f"UPDATE planned_meals SET {', '.join(updates)} WHERE id=?", params
+            )
             conn.commit()
         conn.close()
         self._json({"ingredients": ingredients, "instructions": instructions})
@@ -3174,8 +4417,11 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if not OLLAMA_URL:
             return self._error("local AI isn't configured on this server", 501)
         protein_label = {
-            "chicken": "chicken", "beef": "beef", "pork": "pork",
-            "fish": "fish or seafood", "vegetarian": "vegetarian",
+            "chicken": "chicken",
+            "beef": "beef",
+            "pork": "pork",
+            "fish": "fish or seafood",
+            "vegetarian": "vegetarian",
         }.get(protein)
         if protein_label:
             prompt = (
@@ -3203,7 +4449,8 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
 
         conn = get_db()
         goals_row = conn.execute(
-            "SELECT calories, protein, carbs, fat, sodium FROM goals WHERE person=?", (person,)
+            "SELECT calories, protein, carbs, fat, sodium FROM goals WHERE person=?",
+            (person,),
         ).fetchone()
         conn.close()
         goals_txt = "No daily nutrition targets are set for them yet."
@@ -3223,7 +4470,7 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
                 goals_txt = f"Their daily targets: {', '.join(parts)}."
 
         # Use the client's local date, not the server's -- the container clock is
-        # UTC, which would silently point "today" at tomorrow every evening in US timezones, same
+        # UTC, which would silently point "today" at tomorrow every evening MDT, same
         # bug already fixed client-side for the rest of this app (see localDateStr()).
         today = body.get("client_date") or "an unspecified date"
         system = (
@@ -3266,14 +4513,23 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
 
             content = resp.get("content", [])
             plan_tool_use = next(
-                (b for b in content if b.get("type") == "tool_use" and b.get("name") == "propose_meal_plan"),
+                (
+                    b
+                    for b in content
+                    if b.get("type") == "tool_use"
+                    and b.get("name") == "propose_meal_plan"
+                ),
                 None,
             )
             read_tool_uses = [
-                b for b in content
-                if b.get("type") == "tool_use" and b.get("name") in ("get_planned_meals", "get_shopping_list")
+                b
+                for b in content
+                if b.get("type") == "tool_use"
+                and b.get("name") in ("get_planned_meals", "get_shopping_list")
             ]
-            reply_text = "\n".join(b["text"] for b in content if b.get("type") == "text").strip()
+            reply_text = "\n".join(
+                b["text"] for b in content if b.get("type") == "text"
+            ).strip()
 
             if plan_tool_use:
                 plan_input = plan_tool_use.get("input", {})
@@ -3285,31 +4541,46 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
                     results = _usda_search(dish, page_size=3)
                     if results:
                         ingredients = [
-                            i.strip() for i in (d.get("ingredients") or [])
+                            i.strip()
+                            for i in (d.get("ingredients") or [])
                             if isinstance(i, str) and i.strip()
                         ]
-                        resolved_days.append({
-                            "day_offset": int(num(d.get("day_offset"), 0)),
-                            "meal": d.get("meal") if d.get("meal") in MEALS else "dinner",
-                            "dish": dish,
-                            "ingredients": ingredients,
-                            "food": results[0],
-                        })
+                        resolved_days.append(
+                            {
+                                "day_offset": int(num(d.get("day_offset"), 0)),
+                                "meal": d.get("meal")
+                                if d.get("meal") in MEALS
+                                else "dinner",
+                                "dish": dish,
+                                "ingredients": ingredients,
+                                "food": results[0],
+                            }
+                        )
                     else:
                         unresolved.append(dish)
                 messages.append({"role": "assistant", "content": content})
-                messages.append({"role": "user", "content": [
-                    {"type": "tool_result", "tool_use_id": plan_tool_use.get("id"),
-                     "content": "Plan shown to the user for review."}
-                ]})
-                return self._json({
-                    "type": "plan_proposal",
-                    "reply_text": reply_text,
-                    "summary": plan_input.get("summary", ""),
-                    "days": resolved_days,
-                    "unresolved": unresolved,
-                    "messages": messages,
-                })
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": plan_tool_use.get("id"),
+                                "content": "Plan shown to the user for review.",
+                            }
+                        ],
+                    }
+                )
+                return self._json(
+                    {
+                        "type": "plan_proposal",
+                        "reply_text": reply_text,
+                        "summary": plan_input.get("summary", ""),
+                        "days": resolved_days,
+                        "unresolved": unresolved,
+                        "messages": messages,
+                    }
+                )
 
             if read_tool_uses:
                 messages.append({"role": "assistant", "content": content})
@@ -3318,27 +4589,50 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
                     if tu["name"] == "get_planned_meals":
                         inp = tu.get("input", {})
                         rows = _get_planned_meals_for_range(
-                            person, inp.get("start_date", today), inp.get("end_date", today)
+                            person,
+                            inp.get("start_date", today),
+                            inp.get("end_date", today),
                         )
-                        result_text = json.dumps(rows) if rows else "Nothing planned in that range."
+                        result_text = (
+                            json.dumps(rows)
+                            if rows
+                            else "Nothing planned in that range."
+                        )
                     else:  # get_shopping_list
                         if not HA_URL or not HA_TOKEN:
                             result_text = "Shopping list isn't connected right now."
                         else:
                             try:
                                 items = _ha_get_active_shopping_items()
-                                result_text = json.dumps(items) if items else "Shopping list is empty."
+                                result_text = (
+                                    json.dumps(items)
+                                    if items
+                                    else "Shopping list is empty."
+                                )
                             except (urllib.error.URLError, TimeoutError):
-                                result_text = "Couldn't reach the shopping list right now."
-                    tool_results.append({"type": "tool_result", "tool_use_id": tu["id"], "content": result_text})
+                                result_text = (
+                                    "Couldn't reach the shopping list right now."
+                                )
+                    tool_results.append(
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": tu["id"],
+                            "content": result_text,
+                        }
+                    )
                 messages.append({"role": "user", "content": tool_results})
                 continue  # loop again with the tool results in context
 
             # plain text, no tool use -- conversation continues, hand back to the user
             messages.append({"role": "assistant", "content": content})
-            return self._json({"type": "message", "reply_text": reply_text, "messages": messages})
+            return self._json(
+                {"type": "message", "reply_text": reply_text, "messages": messages}
+            )
 
-        return self._error("The meal planner is taking too many steps -- try rephrasing your request.", 502)
+        return self._error(
+            "The meal planner is taking too many steps -- try rephrasing your request.",
+            502,
+        )
 
     # ---------- water ----------
     def h_get_water(self, qs):
@@ -3385,12 +4679,14 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if date:
             rows = conn.execute(
                 "SELECT id, date, activity, duration_min, calories_burned FROM exercise_entries "
-                "WHERE person=? AND date=? ORDER BY id", (person, date)
+                "WHERE person=? AND date=? ORDER BY id",
+                (person, date),
             ).fetchall()
         else:
             rows = conn.execute(
                 "SELECT id, date, activity, duration_min, calories_burned FROM exercise_entries "
-                "WHERE person=? AND date>=? AND date<=? ORDER BY date, id", (person, start, end)
+                "WHERE person=? AND date>=? AND date<=? ORDER BY date, id",
+                (person, start, end),
             ).fetchall()
         conn.close()
         self._json([dict(r) for r in rows])
@@ -3400,14 +4696,24 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         date = body.get("date", "")
         activity = (body.get("activity") or "").strip()
         calories_burned = num(body.get("calories_burned"), None)
-        if (not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", date)
-                or not activity or calories_burned is None):
+        if (
+            not person
+            or not re.match(r"^\d{4}-\d{2}-\d{2}$", date)
+            or not activity
+            or calories_burned is None
+        ):
             return self._error("invalid payload")
         conn = get_db()
         conn.execute(
             "INSERT INTO exercise_entries(person, date, activity, duration_min, "
             "calories_burned) VALUES (?,?,?,?,?)",
-            (person, date, activity, num(body.get("duration_min"), None), calories_burned),
+            (
+                person,
+                date,
+                activity,
+                num(body.get("duration_min"), None),
+                calories_burned,
+            ),
         )
         conn.commit()
         conn.close()
@@ -3419,7 +4725,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if not person or not entry_id.isdigit():
             return self._error("invalid params")
         conn = get_db()
-        conn.execute("DELETE FROM exercise_entries WHERE id=? AND person=?", (entry_id, person))
+        conn.execute(
+            "DELETE FROM exercise_entries WHERE id=? AND person=?", (entry_id, person)
+        )
         conn.commit()
         conn.close()
         self._json({"ok": True})
@@ -3434,7 +4742,8 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         conn = get_db()
         rows = conn.execute(
             "SELECT id, date, time, activity, duration_min, notes FROM planned_exercises "
-            "WHERE person=? AND date>=? AND date<=? ORDER BY date, time, id", (person, start, end),
+            "WHERE person=? AND date>=? AND date<=? ORDER BY date, time, id",
+            (person, start, end),
         ).fetchall()
         conn.close()
         self._json([dict(r) for r in rows])
@@ -3451,7 +4760,14 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         conn = get_db()
         conn.execute(
             "INSERT INTO planned_exercises(person, date, time, activity, duration_min, notes) VALUES (?,?,?,?,?,?)",
-            (person, date, time_ or None, activity, num(body.get("duration_min"), None), body.get("notes")),
+            (
+                person,
+                date,
+                time_ or None,
+                activity,
+                num(body.get("duration_min"), None),
+                body.get("notes"),
+            ),
         )
         conn.commit()
         conn.close()
@@ -3463,7 +4779,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if not person or not entry_id.isdigit():
             return self._error("invalid params")
         conn = get_db()
-        conn.execute("DELETE FROM planned_exercises WHERE id=? AND person=?", (entry_id, person))
+        conn.execute(
+            "DELETE FROM planned_exercises WHERE id=? AND person=?", (entry_id, person)
+        )
         conn.commit()
         conn.close()
         self._json({"ok": True})
@@ -3480,22 +4798,33 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         person = safe_name(body.get("person", ""))
         start = body.get("start", "")
         end = body.get("end", "")
-        if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", start) or not re.match(r"^\d{4}-\d{2}-\d{2}$", end):
+        if (
+            not person
+            or not re.match(r"^\d{4}-\d{2}-\d{2}$", start)
+            or not re.match(r"^\d{4}-\d{2}-\d{2}$", end)
+        ):
             return self._error("invalid payload")
-        if not ANTHROPIC_API_KEY:
+        if not ANTHROPIC_API_KEY and not OLLAMA_URL:
             return self._error("the workout coach isn't configured on this server", 501)
 
         conn = get_db()
-        planned_dates = {r["date"] for r in conn.execute(
-            "SELECT DISTINCT date FROM planned_exercises WHERE person=? AND date>=? AND date<=?",
-            (person, start, end),
-        ).fetchall()}
-        logged_dates = {r["date"] for r in conn.execute(
-            "SELECT DISTINCT date FROM exercise_entries WHERE person=? AND date>=? AND date<=?",
-            (person, start, end),
-        ).fetchall()}
+        planned_dates = {
+            r["date"]
+            for r in conn.execute(
+                "SELECT DISTINCT date FROM planned_exercises WHERE person=? AND date>=? AND date<=?",
+                (person, start, end),
+            ).fetchall()
+        }
+        logged_dates = {
+            r["date"]
+            for r in conn.execute(
+                "SELECT DISTINCT date FROM exercise_entries WHERE person=? AND date>=? AND date<=?",
+                (person, start, end),
+            ).fetchall()
+        }
         goals_row = conn.execute(
-            f"SELECT {', '.join(self.GOAL_COLS + self.GOAL_TEXT_COLS)} FROM goals WHERE person=?", (person,)
+            f"SELECT {', '.join(self.GOAL_COLS + self.GOAL_TEXT_COLS)} FROM goals WHERE person=?",
+            (person,),
         ).fetchone()
         goals = dict(goals_row) if goals_row else {}
         conn.close()
@@ -3504,23 +4833,44 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         try:
             suggested = _claude_generate_workout_plan(stats_text)
         except urllib.error.HTTPError as e:
-            return self._error(f"workout coach API error: {e.read().decode()[:300]}", 502)
+            return self._error(
+                f"workout coach API error: {e.read().decode()[:300]}", 502
+            )
         except (urllib.error.URLError, TimeoutError) as e:
             return self._error(f"could not reach the workout coach: {e}", 502)
 
         start_time = _workout_start_time(goals)
-        week_dates = [(datetime.date.fromisoformat(start) + datetime.timedelta(days=i)).isoformat() for i in range(7)]
+        week_dates = [
+            (
+                datetime.date.fromisoformat(start) + datetime.timedelta(days=i)
+            ).isoformat()
+            for i in range(7)
+        ]
         created = []
         conn = get_db()
-        for date, day in zip(week_dates, suggested):
+        for date, day in zip(week_dates, suggested, strict=False):
             if date in planned_dates or date in logged_dates or not day["segments"]:
                 continue
             for seg in _schedule_day_segments(day["segments"], start_time):
                 conn.execute(
                     "INSERT INTO planned_exercises(person, date, time, activity, duration_min, notes) VALUES (?,?,?,?,?,?)",
-                    (person, date, seg["time"], seg["activity"], seg["duration_min"], None),
+                    (
+                        person,
+                        date,
+                        seg["time"],
+                        seg["activity"],
+                        seg["duration_min"],
+                        None,
+                    ),
                 )
-                created.append({"date": date, "time": seg["time"], "activity": seg["activity"], "duration_min": seg["duration_min"]})
+                created.append(
+                    {
+                        "date": date,
+                        "time": seg["time"],
+                        "activity": seg["activity"],
+                        "duration_min": seg["duration_min"],
+                    }
+                )
         conn.commit()
         conn.close()
         self._json({"created": created})
@@ -3559,16 +4909,30 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         date = body.get("date", "")
         systolic = num(body.get("systolic"), None)
         diastolic = num(body.get("diastolic"), None)
-        if (not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", date)
-                or systolic is None or diastolic is None or systolic <= 0 or diastolic <= 0):
+        if (
+            not person
+            or not re.match(r"^\d{4}-\d{2}-\d{2}$", date)
+            or systolic is None
+            or diastolic is None
+            or systolic <= 0
+            or diastolic <= 0
+        ):
             return self._error("invalid payload")
         conn = get_db()
         conn.execute(
             "INSERT INTO bp_readings(person, date, time, systolic, diastolic, pulse, notes) "
             "VALUES (?,?,?,?,?,?,?)",
-            (person, date, body.get("time") or None, int(systolic), int(diastolic),
-             int(num(body.get("pulse"))) if body.get("pulse") not in (None, "") else None,
-             body.get("notes") or None),
+            (
+                person,
+                date,
+                body.get("time") or None,
+                int(systolic),
+                int(diastolic),
+                int(num(body.get("pulse")))
+                if body.get("pulse") not in (None, "")
+                else None,
+                body.get("notes") or None,
+            ),
         )
         conn.commit()
         conn.close()
@@ -3580,7 +4944,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if not person or not entry_id.isdigit():
             return self._error("invalid params")
         conn = get_db()
-        conn.execute("DELETE FROM bp_readings WHERE id=? AND person=?", (entry_id, person))
+        conn.execute(
+            "DELETE FROM bp_readings WHERE id=? AND person=?", (entry_id, person)
+        )
         conn.commit()
         conn.close()
         self._json({"ok": True})
@@ -3606,8 +4972,12 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         conn = get_db()
         conn.execute(
             "INSERT INTO medications(person, name, dosage, schedule) VALUES (?,?,?,?)",
-            (person, name, (body.get("dosage") or "").strip() or None,
-             (body.get("schedule") or "").strip() or None),
+            (
+                person,
+                name,
+                (body.get("dosage") or "").strip() or None,
+                (body.get("schedule") or "").strip() or None,
+            ),
         )
         conn.commit()
         conn.close()
@@ -3619,7 +4989,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if not person or not entry_id.isdigit():
             return self._error("invalid params")
         conn = get_db()
-        conn.execute("DELETE FROM medications WHERE id=? AND person=?", (entry_id, person))
+        conn.execute(
+            "DELETE FROM medications WHERE id=? AND person=?", (entry_id, person)
+        )
         conn.commit()
         conn.close()
         self._json({"ok": True})
@@ -3643,15 +5015,27 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         name = (body.get("name") or "").strip()
         date = body.get("date", "")
         time_ = body.get("time", "")
-        if not person or not name or not re.match(r"^\d{4}-\d{2}-\d{2}$", date) or not time_:
+        if (
+            not person
+            or not name
+            or not re.match(r"^\d{4}-\d{2}-\d{2}$", date)
+            or not time_
+        ):
             return self._error("invalid payload")
         medication_id = body.get("medication_id")
         conn = get_db()
         conn.execute(
             "INSERT INTO medication_log(person, medication_id, name, dosage, date, time, notes) "
             "VALUES (?,?,?,?,?,?,?)",
-            (person, medication_id if isinstance(medication_id, int) else None, name,
-             (body.get("dosage") or "").strip() or None, date, time_, (body.get("notes") or "").strip() or None),
+            (
+                person,
+                medication_id if isinstance(medication_id, int) else None,
+                name,
+                (body.get("dosage") or "").strip() or None,
+                date,
+                time_,
+                (body.get("notes") or "").strip() or None,
+            ),
         )
         conn.commit()
         conn.close()
@@ -3663,7 +5047,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if not person or not entry_id.isdigit():
             return self._error("invalid params")
         conn = get_db()
-        conn.execute("DELETE FROM medication_log WHERE id=? AND person=?", (entry_id, person))
+        conn.execute(
+            "DELETE FROM medication_log WHERE id=? AND person=?", (entry_id, person)
+        )
         conn.commit()
         conn.close()
         self._json({"ok": True})
@@ -3686,14 +5072,26 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         person = safe_name(body.get("person", ""))
         date = body.get("date", "")
         duration = num(body.get("duration_hours"), None)
-        if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", date) or duration is None or duration <= 0:
+        if (
+            not person
+            or not re.match(r"^\d{4}-\d{2}-\d{2}$", date)
+            or duration is None
+            or duration <= 0
+        ):
             return self._error("invalid payload")
         conn = get_db()
         conn.execute(
             "INSERT INTO sleep_entries(person, date, bedtime, wake_time, duration_hours, quality, notes) "
             "VALUES (?,?,?,?,?,?,?)",
-            (person, date, body.get("bedtime") or None, body.get("wake_time") or None,
-             duration, body.get("quality") or None, (body.get("notes") or "").strip() or None),
+            (
+                person,
+                date,
+                body.get("bedtime") or None,
+                body.get("wake_time") or None,
+                duration,
+                body.get("quality") or None,
+                (body.get("notes") or "").strip() or None,
+            ),
         )
         conn.commit()
         conn.close()
@@ -3705,10 +5103,552 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if not person or not entry_id.isdigit():
             return self._error("invalid params")
         conn = get_db()
-        conn.execute("DELETE FROM sleep_entries WHERE id=? AND person=?", (entry_id, person))
+        conn.execute(
+            "DELETE FROM sleep_entries WHERE id=? AND person=?", (entry_id, person)
+        )
         conn.commit()
         conn.close()
         self._json({"ok": True})
+    # ---------- inline edit (PUT) + workout repeat + meal combos ----------
+    def h_put_diary(self, body):
+        person = safe_name(body.get("person", ""))
+        entry_id = body.get("id")
+        if not person or not str(entry_id).isdigit():
+            return self._error("invalid payload")
+        conn = get_db()
+        row = conn.execute(
+            f"SELECT meal, servings_logged, calories, protein, carbs, fat, {', '.join(NUTRIENT_COLS)} "
+            "FROM diary_entries WHERE id=? AND person=?",
+            (int(entry_id), person),
+        ).fetchone()
+        if not row:
+            conn.close()
+            return self._error("entry not found", 404)
+        new_meal = body.get("meal") or row["meal"]
+        if new_meal not in MEALS:
+            conn.close()
+            return self._error("invalid meal")
+        old_s = float(row["servings_logged"] or 1) or 1.0
+        new_s = num(body.get("servings_logged"), old_s)
+        if new_s <= 0:
+            conn.close()
+            return self._error("servings must be positive")
+        ratio = new_s / old_s
+        scale_cols = ["calories", "protein", "carbs", "fat"] + NUTRIENT_COLS
+        scaled = [float(row[c] or 0) * ratio for c in scale_cols]
+        set_clause = ", ".join(f"{c}=?" for c in scale_cols)
+        conn.execute(
+            f"UPDATE diary_entries SET meal=?, servings_logged=?, {set_clause} WHERE id=? AND person=?",
+            [new_meal, new_s] + scaled + [int(entry_id), person],
+        )
+        conn.commit()
+        conn.close()
+        self._json({"ok": True})
+
+    def h_put_exercise(self, body):
+        person = safe_name(body.get("person", ""))
+        entry_id = body.get("id")
+        activity = (body.get("activity") or "").strip()
+        calories_burned = num(body.get("calories_burned"), None)
+        if not person or not str(entry_id).isdigit() or not activity or calories_burned is None or calories_burned < 0:
+            return self._error("invalid payload")
+        dur = body.get("duration_min")
+        duration_min = num(dur, None) if dur not in (None, "") else None
+        conn = get_db()
+        cur = conn.execute(
+            "UPDATE exercise_entries SET activity=?, duration_min=?, calories_burned=? WHERE id=? AND person=?",
+            (activity, duration_min, calories_burned, int(entry_id), person),
+        )
+        conn.commit()
+        conn.close()
+        if cur.rowcount == 0:
+            return self._error("entry not found", 404)
+        self._json({"ok": True})
+
+    def h_post_exercise_repeat(self, body):
+        person = safe_name(body.get("person", ""))
+        to_date = body.get("to_date", "")
+        from_date = body.get("from_date", "")
+        if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", to_date):
+            return self._error("invalid payload")
+        conn = get_db()
+        src_date = None
+        if from_date and re.match(r"^\d{4}-\d{2}-\d{2}$", from_date):
+            rows = conn.execute(
+                "SELECT activity, duration_min, calories_burned FROM exercise_entries WHERE person=? AND date=? ORDER BY id",
+                (person, from_date),
+            ).fetchall()
+            if rows:
+                src_date = from_date
+        else:
+            rows = []
+        if not rows:
+            last = conn.execute(
+                "SELECT date FROM exercise_entries WHERE person=? AND date<? ORDER BY date DESC LIMIT 1",
+                (person, to_date),
+            ).fetchone()
+            if last:
+                src_date = last["date"]
+                rows = conn.execute(
+                    "SELECT activity, duration_min, calories_burned FROM exercise_entries WHERE person=? AND date=? ORDER BY id",
+                    (person, src_date),
+                ).fetchall()
+        if not rows:
+            conn.close()
+            return self._error("no previous workout found to repeat", 404)
+        for r in rows:
+            conn.execute(
+                "INSERT INTO exercise_entries(person, date, activity, duration_min, calories_burned) VALUES (?,?,?,?,?)",
+                (person, to_date, r["activity"], r["duration_min"], r["calories_burned"]),
+            )
+        conn.commit()
+        conn.close()
+        self._json({"ok": True, "copied": len(rows), "from_date": src_date})
+
+    def h_put_bp(self, body):
+        person = safe_name(body.get("person", ""))
+        entry_id = body.get("id")
+        date = body.get("date", "")
+        systolic = num(body.get("systolic"), None)
+        diastolic = num(body.get("diastolic"), None)
+        if not person or not str(entry_id).isdigit() or not re.match(r"^\d{4}-\d{2}-\d{2}$", date) or not systolic or not diastolic:
+            return self._error("invalid payload")
+        pulse = num(body.get("pulse"), None) if body.get("pulse") not in (None, "") else None
+        conn = get_db()
+        cur = conn.execute(
+            "UPDATE bp_readings SET date=?, time=?, systolic=?, diastolic=?, pulse=?, notes=? WHERE id=? AND person=?",
+            (
+                date,
+                (body.get("time") or "").strip() or None,
+                int(round(systolic)),
+                int(round(diastolic)),
+                int(round(pulse)) if pulse is not None else None,
+                (body.get("notes") or "").strip() or None,
+                int(entry_id),
+                person,
+            ),
+        )
+        conn.commit()
+        conn.close()
+        if cur.rowcount == 0:
+            return self._error("entry not found", 404)
+        self._json({"ok": True})
+
+    def h_put_sleep(self, body):
+        person = safe_name(body.get("person", ""))
+        entry_id = body.get("id")
+        date = body.get("date", "")
+        dur = num(body.get("duration_hours"), None)
+        if not person or not str(entry_id).isdigit() or not re.match(r"^\d{4}-\d{2}-\d{2}$", date) or dur is None or dur <= 0:
+            return self._error("invalid payload")
+        conn = get_db()
+        cur = conn.execute(
+            "UPDATE sleep_entries SET date=?, bedtime=?, wake_time=?, duration_hours=?, quality=?, notes=? WHERE id=? AND person=?",
+            (
+                date,
+                (body.get("bedtime") or "").strip() or None,
+                (body.get("wake_time") or "").strip() or None,
+                dur,
+                (body.get("quality") or "").strip() or None,
+                (body.get("notes") or "").strip() or None,
+                int(entry_id),
+                person,
+            ),
+        )
+        conn.commit()
+        conn.close()
+        if cur.rowcount == 0:
+            return self._error("entry not found", 404)
+        self._json({"ok": True})
+
+    def h_get_meal_combos(self, qs):
+        person = safe_name((qs.get("person") or [""])[0])
+        if not person:
+            return self._error("invalid person")
+        conn = get_db()
+        rows = conn.execute(
+            "SELECT id, name, items_json, created_at FROM meal_combos WHERE person=? ORDER BY name COLLATE NOCASE, id DESC",
+            (person,),
+        ).fetchall()
+        conn.close()
+        out = []
+        for r in rows:
+            items = json.loads(r["items_json"] or "[]")
+            out.append({
+                "id": r["id"],
+                "name": r["name"],
+                "items": items,
+                "calories": sum(float(i.get("calories") or 0) for i in items),
+                "protein": sum(float(i.get("protein") or 0) for i in items),
+                "carbs": sum(float(i.get("carbs") or 0) for i in items),
+                "fat": sum(float(i.get("fat") or 0) for i in items),
+                "created_at": r["created_at"],
+            })
+        self._json(out)
+
+    def h_post_meal_combo(self, body):
+        person = safe_name(body.get("person", ""))
+        name = (body.get("name") or "").strip()
+        items = body.get("items") or []
+        if not person or not name or not isinstance(items, list) or len(items) == 0:
+            return self._error("invalid payload")
+        clean_items = []
+        for it in items:
+            if not isinstance(it, dict) or not (it.get("name") or "").strip():
+                continue
+            item = {
+                "name": (it.get("name") or "").strip(),
+                "brand": it.get("brand"),
+                "serving_qty": num(it.get("serving_qty"), 1),
+                "serving_unit": it.get("serving_unit") or "serving",
+                "servings_logged": num(it.get("servings_logged"), 1),
+                "calories": num(it.get("calories")),
+                "protein": num(it.get("protein")),
+                "carbs": num(it.get("carbs")),
+                "fat": num(it.get("fat")),
+            }
+            for c in NUTRIENT_COLS:
+                item[c] = num(it.get(c))
+            clean_items.append(item)
+        if not clean_items:
+            return self._error("no valid items")
+        conn = get_db()
+        cur = conn.execute(
+            "INSERT INTO meal_combos(person, name, items_json, created_at) VALUES (?,?,?,?)",
+            (person, name[:120], json.dumps(clean_items), datetime.datetime.now(datetime.timezone.utc).isoformat()),
+        )
+        combo_id = cur.lastrowid
+        conn.commit()
+        conn.close()
+        self._json({"ok": True, "id": combo_id})
+
+    def h_post_meal_combo_log(self, body):
+        person = safe_name(body.get("person", ""))
+        combo_id = body.get("id")
+        date = body.get("date", "")
+        meal = body.get("meal", "")
+        if not person or not str(combo_id).isdigit() or not re.match(r"^\d{4}-\d{2}-\d{2}$", date) or meal not in MEALS:
+            return self._error("invalid payload")
+        conn = get_db()
+        row = conn.execute(
+            "SELECT name, items_json FROM meal_combos WHERE id=? AND person=?",
+            (int(combo_id), person),
+        ).fetchone()
+        if not row:
+            conn.close()
+            return self._error("combo not found", 404)
+        items = json.loads(row["items_json"] or "[]")
+        for it in items:
+            nutrient_vals = tuple(num(it.get(c)) for c in NUTRIENT_COLS)
+            conn.execute(
+                "INSERT INTO diary_entries(person, date, meal, name, brand, serving_qty, "
+                f"serving_unit, servings_logged, calories, protein, carbs, fat, "
+                f"{', '.join(NUTRIENT_COLS)}, source) "
+                f"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,{','.join('?' * len(NUTRIENT_COLS))},?)",
+                (
+                    person,
+                    date,
+                    meal,
+                    it["name"],
+                    it.get("brand"),
+                    num(it.get("serving_qty"), 1),
+                    it.get("serving_unit") or "serving",
+                    num(it.get("servings_logged"), 1),
+                    num(it.get("calories")),
+                    num(it.get("protein")),
+                    num(it.get("carbs")),
+                    num(it.get("fat")),
+                )
+                + nutrient_vals
+                + ("combo",),
+            )
+        conn.commit()
+        conn.close()
+        self._json({"ok": True, "logged": len(items), "name": row["name"]})
+
+    def h_delete_meal_combo(self, qs):
+        person = safe_name((qs.get("person") or [""])[0])
+        combo_id = (qs.get("id") or [""])[0]
+        if not person or not combo_id.isdigit():
+            return self._error("invalid params")
+        conn = get_db()
+        conn.execute("DELETE FROM meal_combos WHERE id=? AND person=?", (combo_id, person))
+        conn.commit()
+        conn.close()
+        self._json({"ok": True})
+    # ---------- blood sugar / A1C ----------
+    def h_get_glucose(self, qs):
+        person = safe_name((qs.get("person") or [""])[0])
+        if not person:
+            return self._error("invalid person")
+        conn = get_db()
+        rows = conn.execute(
+            "SELECT id, date, time, reading_mgdl, a1c_pct, context, notes "
+            "FROM glucose_entries WHERE person=? ORDER BY date ASC, COALESCE(time,'') ASC, id ASC",
+            (person,),
+        ).fetchall()
+        conn.close()
+        self._json([dict(r) for r in rows])
+
+    def h_post_glucose(self, body):
+        person = safe_name(body.get("person", ""))
+        date = body.get("date", "")
+        context = (body.get("context") or "fasting").strip()[:40]
+        reading = num(body.get("reading_mgdl"), None) if body.get("reading_mgdl") not in (None, "") else None
+        a1c = num(body.get("a1c_pct"), None) if body.get("a1c_pct") not in (None, "") else None
+        if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", date) or (reading is None and a1c is None):
+            return self._error("invalid payload")
+        if reading is not None and (reading <= 0 or reading > 900):
+            return self._error("invalid reading")
+        if a1c is not None and (a1c <= 0 or a1c > 25):
+            return self._error("invalid A1C")
+        conn = get_db()
+        cur = conn.execute(
+            "INSERT INTO glucose_entries(person, date, time, reading_mgdl, a1c_pct, context, notes) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (
+                person,
+                date,
+                (body.get("time") or "").strip() or None,
+                reading,
+                a1c,
+                context,
+                (body.get("notes") or "").strip()[:300] or None,
+            ),
+        )
+        gid = cur.lastrowid
+        conn.commit()
+        conn.close()
+        self._json({"ok": True, "id": gid})
+
+    def h_put_glucose(self, body):
+        person = safe_name(body.get("person", ""))
+        entry_id = body.get("id")
+        date = body.get("date", "")
+        context = (body.get("context") or "fasting").strip()[:40]
+        reading = num(body.get("reading_mgdl"), None) if body.get("reading_mgdl") not in (None, "") else None
+        a1c = num(body.get("a1c_pct"), None) if body.get("a1c_pct") not in (None, "") else None
+        if not person or not str(entry_id).isdigit() or not re.match(r"^\d{4}-\d{2}-\d{2}$", date) or (reading is None and a1c is None):
+            return self._error("invalid payload")
+        conn = get_db()
+        cur = conn.execute(
+            "UPDATE glucose_entries SET date=?, time=?, reading_mgdl=?, a1c_pct=?, context=?, notes=? WHERE id=? AND person=?",
+            (
+                date,
+                (body.get("time") or "").strip() or None,
+                reading,
+                a1c,
+                context,
+                (body.get("notes") or "").strip()[:300] or None,
+                int(entry_id),
+                person,
+            ),
+        )
+        conn.commit()
+        conn.close()
+        if cur.rowcount == 0:
+            return self._error("entry not found", 404)
+        self._json({"ok": True})
+
+    def h_delete_glucose(self, qs):
+        person = safe_name((qs.get("person") or [""])[0])
+        entry_id = (qs.get("id") or [""])[0]
+        if not person or not entry_id.isdigit():
+            return self._error("invalid params")
+        conn = get_db()
+        conn.execute("DELETE FROM glucose_entries WHERE id=? AND person=?", (entry_id, person))
+        conn.commit()
+        conn.close()
+        self._json({"ok": True})
+
+    # ---------- doctor visit summary ----------
+    def h_get_doctor_summary(self, qs):
+        person = safe_name((qs.get("person") or [""])[0])
+        raw_days = (qs.get("days") or ["90"])[0]
+        if raw_days == "all":
+            days = 3650
+        else:
+            days = max(7, min(3650, int(num(raw_days, 90))))
+        today_str = (qs.get("client_date") or [""])[0]
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", today_str):
+            today_str = datetime.date.today().isoformat()
+        if not person:
+            return self._error("invalid person")
+        end_d = datetime.date.fromisoformat(today_str)
+        start_str = (end_d - datetime.timedelta(days=days - 1)).isoformat()
+
+        conn = get_db()
+        g_row = conn.execute(
+            f"SELECT {', '.join(self.GOAL_COLS + self.GOAL_TEXT_COLS)} FROM goals WHERE person=?",
+            (person,),
+        ).fetchone()
+        goals = dict(g_row) if g_row else {}
+
+        weights = conn.execute(
+            "SELECT date, lb FROM weight_entries WHERE person=? AND date>=? AND date<=? ORDER BY date ASC",
+            (person, start_str, today_str),
+        ).fetchall()
+        all_latest_w = conn.execute(
+            "SELECT date, lb FROM weight_entries WHERE person=? ORDER BY date DESC LIMIT 1",
+            (person,),
+        ).fetchone()
+
+        bps = conn.execute(
+            "SELECT date, time, systolic, diastolic, pulse, notes FROM bp_readings "
+            "WHERE person=? AND date>=? AND date<=? ORDER BY date ASC, COALESCE(time,'') ASC",
+            (person, start_str, today_str),
+        ).fetchall()
+
+        gluc = conn.execute(
+            "SELECT date, time, reading_mgdl, a1c_pct, context, notes FROM glucose_entries "
+            "WHERE person=? AND date>=? AND date<=? ORDER BY date ASC, COALESCE(time,'') ASC",
+            (person, start_str, today_str),
+        ).fetchall()
+
+        meds = conn.execute(
+            "SELECT name, dosage, schedule FROM medications WHERE person=? ORDER BY name COLLATE NOCASE",
+            (person,),
+        ).fetchall()
+        med_logs = conn.execute(
+            "SELECT date, name FROM medication_log WHERE person=? AND date>=? AND date<=?",
+            (person, start_str, today_str),
+        ).fetchall()
+
+        sleeps = conn.execute(
+            "SELECT date, duration_hours, quality FROM sleep_entries WHERE person=? AND date>=? AND date<=?",
+            (person, start_str, today_str),
+        ).fetchall()
+
+        exercises = conn.execute(
+            "SELECT date, activity, duration_min, calories_burned FROM exercise_entries "
+            "WHERE person=? AND date>=? AND date<=? ORDER BY date ASC",
+            (person, start_str, today_str),
+        ).fetchall()
+
+        diary_days = conn.execute(
+            "SELECT date, SUM(calories) cal, SUM(protein) pro, SUM(carbs) carb, SUM(fat) fat, SUM(sodium) na "
+            "FROM diary_entries WHERE person=? AND date>=? AND date<=? GROUP BY date",
+            (person, start_str, today_str),
+        ).fetchall()
+        conn.close()
+
+        h_in = goals.get("height_in") or 0
+        latest_lb = float(weights[-1]["lb"]) if weights else (float(all_latest_w["lb"]) if all_latest_w else None)
+        bmi = round(703.0 * latest_lb / (h_in * h_in), 1) if (latest_lb and h_in > 0) else None
+
+        w_summary = None
+        if weights:
+            lbs = [float(r["lb"]) for r in weights]
+            w_summary = {
+                "count": len(lbs),
+                "start_date": weights[0]["date"],
+                "start_lb": round(lbs[0], 1),
+                "latest_date": weights[-1]["date"],
+                "latest_lb": round(lbs[-1], 1),
+                "delta_lb": round(lbs[-1] - lbs[0], 1),
+                "min_lb": round(min(lbs), 1),
+                "max_lb": round(max(lbs), 1),
+                "bmi": bmi,
+            }
+
+        bp_summary = None
+        if bps:
+            syss = [int(r["systolic"]) for r in bps]
+            dias = [int(r["diastolic"]) for r in bps]
+            pulses = [int(r["pulse"]) for r in bps if r["pulse"]]
+            stages = {}
+            for r in bps:
+                st = _classify_bp(int(r["systolic"]), int(r["diastolic"]))
+                stages[st] = stages.get(st, 0) + 1
+            bp_summary = {
+                "count": len(bps),
+                "avg_sys": round(sum(syss) / len(syss)),
+                "avg_dia": round(sum(dias) / len(dias)),
+                "avg_pulse": round(sum(pulses) / len(pulses)) if pulses else None,
+                "min_sys": min(syss),
+                "max_sys": max(syss),
+                "min_dia": min(dias),
+                "max_dia": max(dias),
+                "latest": dict(bps[-1]),
+                "latest_stage": _classify_bp(int(bps[-1]["systolic"]), int(bps[-1]["diastolic"])),
+                "stages": stages,
+                "recent": [dict(r) for r in bps[-10:]][::-1],
+            }
+
+        bg_vals = [float(r["reading_mgdl"]) for r in gluc if r["reading_mgdl"] is not None]
+        fasting_vals = [float(r["reading_mgdl"]) for r in gluc if r["reading_mgdl"] is not None and r["context"] == "fasting"]
+        after_vals = [float(r["reading_mgdl"]) for r in gluc if r["reading_mgdl"] is not None and r["context"] == "after_meal"]
+        a1c_rows = [dict(r) for r in gluc if r["a1c_pct"] is not None]
+        glucose_summary = None
+        if bg_vals or a1c_rows:
+            glucose_summary = {
+                "count": len(bg_vals),
+                "avg_mgdl": round(sum(bg_vals) / len(bg_vals)) if bg_vals else None,
+                "min_mgdl": round(min(bg_vals)) if bg_vals else None,
+                "max_mgdl": round(max(bg_vals)) if bg_vals else None,
+                "fasting_avg": round(sum(fasting_vals) / len(fasting_vals)) if fasting_vals else None,
+                "after_meal_avg": round(sum(after_vals) / len(after_vals)) if after_vals else None,
+                "latest_a1c": a1c_rows[-1] if a1c_rows else None,
+                "recent": [dict(r) for r in gluc[-10:]][::-1],
+            }
+
+        sleep_summary = None
+        if sleeps:
+            durs = [float(r["duration_hours"]) for r in sleeps]
+            sleep_summary = {
+                "count": len(durs),
+                "avg_hours": round(sum(durs) / len(durs), 1),
+                "min_hours": round(min(durs), 1),
+                "max_hours": round(max(durs), 1),
+            }
+
+        ex_summary = None
+        if exercises:
+            ex_summary = {
+                "entries": len(exercises),
+                "active_days": len({r["date"] for r in exercises}),
+                "total_min": round(sum(float(r["duration_min"] or 0) for r in exercises)),
+                "total_kcal": round(sum(float(r["calories_burned"] or 0) for r in exercises)),
+            }
+
+        nut_summary = None
+        if diary_days:
+            n = len(diary_days)
+            nut_summary = {
+                "days_logged": n,
+                "avg_cal": round(sum(float(r["cal"] or 0) for r in diary_days) / n),
+                "avg_pro": round(sum(float(r["pro"] or 0) for r in diary_days) / n),
+                "avg_carb": round(sum(float(r["carb"] or 0) for r in diary_days) / n),
+                "avg_fat": round(sum(float(r["fat"] or 0) for r in diary_days) / n),
+                "avg_sodium": round(sum(float(r["na"] or 0) for r in diary_days) / n),
+            }
+
+        self._json({
+            "person": person,
+            "days": days,
+            "start_date": start_str,
+            "end_date": today_str,
+            "profile": {
+                "age": goals.get("age"),
+                "height_in": h_in,
+                "conditions": goals.get("conditions") or "",
+                "calorie_goal": goals.get("calories") or 0,
+                "sodium_goal": goals.get("sodium") or 0,
+            },
+            "weight": w_summary,
+            "bp": bp_summary,
+            "glucose": glucose_summary,
+            "medications": [dict(m) for m in meds],
+            "medication_adherence": {
+                "doses_logged": len(med_logs),
+                "days_logged": len({r["date"] for r in med_logs}),
+            },
+            "sleep": sleep_summary,
+            "exercise": ex_summary,
+            "nutrition": nut_summary,
+        })
+
+
 
     # ---------- health synopsis (Home page) ----------
     def h_get_health_synopsis(self, qs):
@@ -3718,7 +5658,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", today):
             return self._error("invalid params")
         conn = get_db()
-        cached = conn.execute("SELECT * FROM health_synopsis WHERE person=?", (person,)).fetchone()
+        cached = conn.execute(
+            "SELECT * FROM health_synopsis WHERE person=?", (person,)
+        ).fetchone()
 
         def cached_response(stale=False):
             out = {
@@ -3743,8 +5685,12 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
                 self._error("local AI isn't configured on this server", 501)
             return
 
-        start = (datetime.date.fromisoformat(today) - datetime.timedelta(days=6)).isoformat()
-        goals_row = conn.execute(f"SELECT {', '.join(self.GOAL_COLS)} FROM goals WHERE person=?", (person,)).fetchone()
+        start = (
+            datetime.date.fromisoformat(today) - datetime.timedelta(days=6)
+        ).isoformat()
+        goals_row = conn.execute(
+            f"SELECT {', '.join(self.GOAL_COLS)} FROM goals WHERE person=?", (person,)
+        ).fetchone()
         goals = dict(goals_row) if goals_row else {}
         conn.close()
         stats_text = _build_synopsis_stats_text(person, start, today, goals)
@@ -3764,11 +5710,24 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             "VALUES (?,?,?,?,?,?) ON CONFLICT(person) DO UPDATE SET "
             "generated_date=excluded.generated_date, period_start=excluded.period_start, "
             "period_end=excluded.period_end, going_well=excluded.going_well, needs_attention=excluded.needs_attention",
-            (person, today, start, today, json.dumps(going_well), json.dumps(needs_attention)),
+            (
+                person,
+                today,
+                start,
+                today,
+                json.dumps(going_well),
+                json.dumps(needs_attention),
+            ),
         )
         conn.commit()
         conn.close()
-        self._json({"generated_date": today, "going_well": going_well, "needs_attention": needs_attention})
+        self._json(
+            {
+                "generated_date": today,
+                "going_well": going_well,
+                "needs_attention": needs_attention,
+            }
+        )
 
     def h_get_workout_suggestion(self, qs):
         person = safe_name((qs.get("person") or [""])[0])
@@ -3776,14 +5735,22 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         force = (qs.get("force") or [""])[0] == "1"
         if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", today):
             return self._error("invalid params")
-        week_start = (datetime.date.fromisoformat(today) - datetime.timedelta(days=datetime.date.fromisoformat(today).weekday())).isoformat()
+        week_start = (
+            datetime.date.fromisoformat(today)
+            - datetime.timedelta(days=datetime.date.fromisoformat(today).weekday())
+        ).isoformat()
 
         conn = get_db()
-        cached = conn.execute("SELECT * FROM workout_suggestion WHERE person=?", (person,)).fetchone()
+        cached = conn.execute(
+            "SELECT * FROM workout_suggestion WHERE person=?", (person,)
+        ).fetchone()
 
         def cached_response(stale=False):
-            out = {"generated_date": cached["generated_date"], "week_start": cached["week_start"],
-                   "days": json.loads(cached["days"] or "[]")}
+            out = {
+                "generated_date": cached["generated_date"],
+                "week_start": cached["week_start"],
+                "days": json.loads(cached["days"] or "[]"),
+            }
             if stale:
                 out["stale"] = True
             self._json(out)
@@ -3793,7 +5760,7 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             cached_response()
             return
 
-        if not ANTHROPIC_API_KEY:
+        if not ANTHROPIC_API_KEY and not OLLAMA_URL:
             conn.close()
             if cached:
                 cached_response(stale=True)
@@ -3802,7 +5769,8 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             return
 
         goals_row = conn.execute(
-            f"SELECT {', '.join(self.GOAL_COLS + self.GOAL_TEXT_COLS)} FROM goals WHERE person=?", (person,)
+            f"SELECT {', '.join(self.GOAL_COLS + self.GOAL_TEXT_COLS)} FROM goals WHERE person=?",
+            (person,),
         ).fetchone()
         goals = dict(goals_row) if goals_row else {}
         conn.close()
@@ -3824,7 +5792,13 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             return
 
         start_time = _workout_start_time(goals)
-        days = [{"day": d["day"], "schedule": _schedule_day_segments(d["segments"], start_time)} for d in raw_days]
+        days = [
+            {
+                "day": d["day"],
+                "schedule": _schedule_day_segments(d["segments"], start_time),
+            }
+            for d in raw_days
+        ]
 
         conn = get_db()
         conn.execute(
@@ -3843,25 +5817,46 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", today):
             return self._error("invalid params")
         conn = get_db()
-        food_dates = {r["date"] for r in conn.execute(
-            "SELECT DISTINCT date FROM diary_entries WHERE person=?", (person,)).fetchall()}
-        exercise_dates = {r["date"] for r in conn.execute(
-            "SELECT DISTINCT date FROM exercise_entries WHERE person=?", (person,)).fetchall()}
+        food_dates = {
+            r["date"]
+            for r in conn.execute(
+                "SELECT DISTINCT date FROM diary_entries WHERE person=?", (person,)
+            ).fetchall()
+        }
+        exercise_dates = {
+            r["date"]
+            for r in conn.execute(
+                "SELECT DISTINCT date FROM exercise_entries WHERE person=?", (person,)
+            ).fetchall()
+        }
         weigh_in_count = conn.execute(
-            "SELECT COUNT(*) c FROM weight_entries WHERE person=?", (person,)).fetchone()["c"]
-        last7 = [(datetime.date.fromisoformat(today) - datetime.timedelta(days=i)).isoformat() for i in range(7)]
+            "SELECT COUNT(*) c FROM weight_entries WHERE person=?", (person,)
+        ).fetchone()["c"]
+        last7 = [
+            (
+                datetime.date.fromisoformat(today) - datetime.timedelta(days=i)
+            ).isoformat()
+            for i in range(7)
+        ]
         workouts_this_week = len([d for d in last7 if d in exercise_dates])
 
-        cal_goal_row = conn.execute("SELECT calories FROM goals WHERE person=?", (person,)).fetchone()
+        cal_goal_row = conn.execute(
+            "SELECT calories FROM goals WHERE person=?", (person,)
+        ).fetchone()
         cal_goal = (cal_goal_row["calories"] if cal_goal_row else 0) or 0
         goal_streak = 0
         if cal_goal:
             by_day = {}
-            for r in conn.execute("SELECT date, calories FROM diary_entries WHERE person=?", (person,)).fetchall():
+            for r in conn.execute(
+                "SELECT date, calories FROM diary_entries WHERE person=?", (person,)
+            ).fetchall():
                 by_day[r["date"]] = by_day.get(r["date"], 0) + (r["calories"] or 0)
 
             def hit(date_str):
-                return abs(by_day.get(date_str, 0) - cal_goal) <= cal_goal * 0.15 and by_day.get(date_str, 0) > 0
+                return (
+                    abs(by_day.get(date_str, 0) - cal_goal) <= cal_goal * 0.15
+                    and by_day.get(date_str, 0) > 0
+                )
 
             today_date = datetime.date.fromisoformat(today)
             d = today_date if hit(today) else today_date - datetime.timedelta(days=1)
@@ -3872,8 +5867,13 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         food_streak = _current_streak(food_dates, today)
         exercise_streak = _current_streak(exercise_dates, today)
 
-        earned_rows = {r["badge_id"]: r["earned_date"] for r in conn.execute(
-            "SELECT badge_id, earned_date FROM earned_badges WHERE person=?", (person,)).fetchall()}
+        earned_rows = {
+            r["badge_id"]: r["earned_date"]
+            for r in conn.execute(
+                "SELECT badge_id, earned_date FROM earned_badges WHERE person=?",
+                (person,),
+            ).fetchall()
+        }
 
         checks = {
             "first_log": len(food_dates) > 0,
@@ -3897,13 +5897,25 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if newly_earned:
             conn.commit()
 
-        out = [{
-            "id": b["id"], "label": b["label"], "desc": b["desc"],
-            "earned": b["id"] in earned_rows, "earned_date": earned_rows.get(b["id"]),
-            "new": b["id"] in newly_earned,
-        } for b in BADGES]
+        out = [
+            {
+                "id": b["id"],
+                "label": b["label"],
+                "desc": b["desc"],
+                "earned": b["id"] in earned_rows,
+                "earned_date": earned_rows.get(b["id"]),
+                "new": b["id"] in newly_earned,
+            }
+            for b in BADGES
+        ]
         conn.close()
-        self._json({"badges": out, "food_streak": food_streak, "exercise_streak": exercise_streak})
+        self._json(
+            {
+                "badges": out,
+                "food_streak": food_streak,
+                "exercise_streak": exercise_streak,
+            }
+        )
 
     # ---------- external food lookups ----------
     def h_food_search(self, qs):
@@ -3959,7 +5971,7 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         try:
             parsed_items = _ollama_parse_meal_text(text)
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
-            return self._error("local AI unreachable -- is your Ollama host reachable?", 502)
+            return self._error("local AI unreachable -- is Ollama running?", 502)
 
         resolved, unresolved = [], []
         for item in parsed_items[:8]:
@@ -3973,7 +5985,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
                 unresolved.append(food_name)
                 continue
             food = matches[0]
-            grams, basis = _resolve_portion_grams(food.get("source_ref"), food_name, unit, quantity)
+            grams, basis = _resolve_portion_grams(
+                food.get("source_ref"), food_name, unit, quantity
+            )
             scale = grams / 100.0
             for k in ["calories", "protein", "carbs", "fat"] + NUTRIENT_COLS:
                 food[k] = food.get(k, 0) * scale
@@ -3989,14 +6003,18 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if not BARCODE_RE.match(barcode):
             return self._error("invalid barcode")
         conn = get_db()
-        row = conn.execute("SELECT * FROM food_cache WHERE barcode=?", (barcode,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM food_cache WHERE barcode=?", (barcode,)
+        ).fetchone()
         if row:
             conn.close()
             return self._json(dict(row))
 
         try:
             url = f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json"
-            req = urllib.request.Request(url, headers={"User-Agent": "WeightTracker/1.0"})
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "WeightTracker/1.0"}
+            )
             with urllib.request.urlopen(req, timeout=6) as resp:
                 data = json.loads(resp.read())
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
@@ -4013,9 +6031,18 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             "INSERT OR REPLACE INTO food_cache(barcode, name, brand, serving_qty, "
             f"serving_unit, calories, protein, carbs, fat, {', '.join(NUTRIENT_COLS)}) "
             f"VALUES (?,?,?,?,?,?,?,?,?,{','.join('?' * len(NUTRIENT_COLS))})",
-            (barcode, food["name"], food["brand"], food["serving_qty"],
-             food["serving_unit"], food["calories"], food["protein"],
-             food["carbs"], food["fat"]) + nutrient_vals,
+            (
+                barcode,
+                food["name"],
+                food["brand"],
+                food["serving_qty"],
+                food["serving_unit"],
+                food["calories"],
+                food["protein"],
+                food["carbs"],
+                food["fat"],
+            )
+            + nutrient_vals,
         )
         conn.commit()
         conn.close()
@@ -4058,7 +6085,9 @@ def _normalize_usda(f):
         "carbs": _nutrient(nutrients, ["Carbohydrate, by difference"]),
         "fat": _nutrient(nutrients, ["Total lipid (fat)"]),
         "sodium": _nutrient(nutrients, ["Sodium, Na"]),
-        "sugar": _nutrient(nutrients, ["Sugars, total including NLEA", "Sugars, total"]),
+        "sugar": _nutrient(
+            nutrients, ["Sugars, total including NLEA", "Sugars, total"]
+        ),
         "fiber": _nutrient(nutrients, ["Fiber, total dietary"]),
         "cholesterol": _nutrient(nutrients, ["Cholesterol"]),
         "potassium": _nutrient(nutrients, ["Potassium, K"]),
@@ -4103,13 +6132,23 @@ def _normalize_off(product, barcode):
         "brand": product.get("brands"),
         "serving_qty": 1,
         "serving_unit": qty_label,
-        "calories": cal, "protein": pro, "carbs": carb, "fat": fat,
-        "sodium": sodium_g * 1000, "sugar": sugar, "fiber": fiber,
-        "cholesterol": cholesterol_g * 1000, "potassium": potassium_g * 1000,
-        "calcium": calcium_g * 1000, "iron": iron_g * 1000,
-        "vitamin_a": vitamin_a, "vitamin_c": vitamin_c,
-        "saturated_fat": saturated_fat, "trans_fat": trans_fat,
-        "source": "off", "source_ref": barcode,
+        "calories": cal,
+        "protein": pro,
+        "carbs": carb,
+        "fat": fat,
+        "sodium": sodium_g * 1000,
+        "sugar": sugar,
+        "fiber": fiber,
+        "cholesterol": cholesterol_g * 1000,
+        "potassium": potassium_g * 1000,
+        "calcium": calcium_g * 1000,
+        "iron": iron_g * 1000,
+        "vitamin_a": vitamin_a,
+        "vitamin_c": vitamin_c,
+        "saturated_fat": saturated_fat,
+        "trans_fat": trans_fat,
+        "source": "off",
+        "source_ref": barcode,
     }
 
 

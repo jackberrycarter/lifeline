@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Nutrient and Weight Tracker</title>
+<title>Lifeline</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+CiAgPHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iNyIgZmlsbD0iIzEyMTUxYSIvPgogIDxwYXRoIGQ9Ik00IDE4aDQuNWwyLjItOCA0IDE1IDMtMTEgMiA0aDguMyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNWViMGZmIiBzdHJva2Utd2lkdGg9IjIuNiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+Cjwvc3ZnPgo=">
 <style>
   :root{
@@ -17,7 +17,7 @@
     margin:0; font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;
     background:var(--bg); color:var(--text); font-size:16px;
   }
-  .wrap{max-width:960px; margin:0 auto; padding:20px 16px 60px}
+  .wrap{width:100%; max-width:none; margin:0 auto; padding:20px 32px 60px}
   h1{font-size:1.5rem; margin:0 0 4px}
   .sub{color:var(--muted); margin:0 0 18px; font-size:0.9rem}
   .card{background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:18px; margin-bottom:16px}
@@ -53,8 +53,8 @@
   .stat{min-width:90px}
   .stat .v{font-size:1.3rem; font-weight:700}
   .stat .l{font-size:0.76rem; color:var(--muted)}
-  svg.chart{width:100%; height:280px; display:block}
-  .axis text{fill:var(--muted); font-size:11px}
+  svg.chart{width:100%; height:300px; display:block}
+  .axis text{fill:var(--muted); font-size:13px}
   .gridline{stroke:var(--grid); stroke-width:1}
   .line{fill:none; stroke:var(--accent); stroke-width:2.5}
   .point{fill:var(--accent); stroke:var(--bg); stroke-width:1.5}
@@ -63,6 +63,11 @@
   th,td{text-align:left; padding:8px 6px; border-bottom:1px solid var(--border)}
   th{color:var(--muted); font-weight:600; font-size:0.76rem; text-transform:uppercase}
   .del{color:var(--danger); cursor:pointer; background:none; border:none; padding:4px 8px; font-size:0.85rem}
+  .edit-btn{color:var(--accent); cursor:pointer; background:none; border:none; padding:4px 8px; font-size:0.85rem}
+  .edit-btn:hover{text-decoration:underline}
+  .inline-edit{display:flex; gap:8px; flex-wrap:wrap; align-items:center; background:var(--panel2); border:1px solid var(--accent); border-radius:8px; padding:8px 10px; margin:4px 0}
+  .inline-edit input, .inline-edit select{width:auto; padding:6px 8px; font-size:0.9rem}
+  .row-actions{display:flex; gap:4px; align-items:center; flex:0 0 auto}
   .toolbar{display:flex; gap:10px; justify-content:flex-end; margin-top:10px}
   .log-scroll{max-height:240px; overflow-y:auto}
   .toast{
@@ -215,11 +220,59 @@
   .coach-checks li.ok::before{content:'✓'; color:var(--accent2)}
   .coach-checks li.warn::before{content:'!'; color:var(--warn); left:5px}
   .coach-checks li.info::before{content:'i'; color:var(--accent); left:5px}
+  /* ---- desktop widescreen (16:9) ---- */
+  .plan-calendar{grid-template-columns:68px repeat(7,minmax(108px,1fr))}
+  .plan-cal-head{font-size:0.86rem; padding:10px 6px}
+  .plan-cal-head .dnum{font-size:0.98rem}
+  .plan-cal-mealcol{font-size:0.8rem}
+  .plan-cal-cell{padding:8px; min-height:76px}
+  .plan-cal-item{padding:6px 8px; margin-bottom:6px; font-size:0.86rem; line-height:1.3}
+  .plan-cal-empty{font-size:0.82rem}
+  .coach-messages .chat-msg{max-width:78ch}
+  .home-split, .today-grid{display:block}
+  @media (min-width:1100px){
+    .home-split{display:grid; grid-template-columns:1fr 1fr; gap:16px; align-items:start}
+    .home-split > .card{margin-bottom:16px}
+    .today-grid{display:grid; grid-template-columns:minmax(380px, 1fr) minmax(460px, 1.25fr); gap:16px; align-items:start}
+    .today-col > .card:last-child{margin-bottom:0}
+  }
+  /* ---- doctor visit summary modal & print layout ---- */
+  .doc-modal{position:fixed; inset:0; background:rgba(0,0,0,0.78); z-index:200; overflow-y:auto; padding:28px 16px}
+  .doc-modal.hidden{display:none !important}
+  .doc-sheet{max-width:860px; margin:0 auto; background:#ffffff; color:#111827; border-radius:12px; padding:28px 32px; box-shadow:0 16px 48px rgba(0,0,0,0.45)}
+  .doc-sheet h2{margin:0 0 4px; font-size:1.5rem; color:#111827}
+  .doc-sheet .doc-sub{color:#4b5563; font-size:0.9rem; margin:0 0 18px}
+  .doc-sheet .doc-sec{margin:18px 0 0; padding-top:14px; border-top:1px solid #d1d5db}
+  .doc-sheet h3{margin:0 0 8px; font-size:1.02rem; text-transform:uppercase; letter-spacing:.03em; color:#1f2937}
+  .doc-sheet .doc-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px; margin-bottom:8px}
+  .doc-sheet .doc-kv{background:#f3f4f6; border-radius:8px; padding:10px 12px}
+  .doc-sheet .doc-kv .k{font-size:0.75rem; color:#4b5563; text-transform:uppercase}
+  .doc-sheet .doc-kv .v{font-size:1.1rem; font-weight:700; color:#111827; margin-top:2px}
+  .doc-sheet table{width:100%; border-collapse:collapse; font-size:0.86rem; margin-top:6px}
+  .doc-sheet th, .doc-sheet td{text-align:left; padding:5px 6px; border-bottom:1px solid #e5e7eb; color:#111827}
+  .doc-sheet th{color:#4b5563; font-size:0.74rem; text-transform:uppercase}
+  .doc-bar{max-width:860px; margin:0 auto 14px; display:flex; justify-content:space-between; align-items:center; gap:10px}
+  .doc-sec, .doc-kv{break-inside:avoid; page-break-inside:avoid}
+  @media print{
+    body > .wrap, .toast, .lightbox, .doc-bar{display:none !important}
+    body{background:#fff !important; color:#000 !important; font-size:13.5px !important}
+    .doc-modal{position:static !important; background:#fff !important; padding:0 !important; overflow:visible !important}
+    .doc-sheet{box-shadow:none !important; max-width:none !important; padding:0 !important; border-radius:0 !important}
+    .doc-sheet h2{font-size:1.35rem}
+    .doc-sheet .doc-sub{margin-bottom:10px; font-size:0.84rem}
+    .doc-sheet .doc-sec{margin-top:11px; padding-top:9px}
+    .doc-sheet h3{margin-bottom:6px; font-size:0.9rem}
+    .doc-sheet .doc-grid{gap:7px; margin-bottom:6px}
+    .doc-sheet .doc-kv{padding:7px 9px}
+    .doc-sheet .doc-kv .v{font-size:0.98rem}
+    .doc-sheet table{font-size:0.82rem; margin-top:4px}
+    .doc-sheet th, .doc-sheet td{padding:3.5px 6px}
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>Nutrient and Weight Tracker</h1>
+  <h1>Lifeline</h1>
 
   <div class="person-row">
     <label for="personSelect" style="margin:0">Tracking for</label>
@@ -261,8 +314,10 @@
       <div class="section-label" style="margin-top:0" id="homeWeightCardLabel">Weight trend (last 7 days)</div>
       <div id="homeWeightChartHost"></div>
     </div>
-    <div class="card" id="homeSynopsisCard"></div>
-    <div class="card" id="homeWorkoutCard"></div>
+    <div class="home-split">
+      <div class="card" id="homeSynopsisCard"></div>
+      <div class="card" id="homeWorkoutCard"></div>
+    </div>
     <div class="card" id="homeBadgesCard"></div>
   </div>
 
@@ -303,15 +358,15 @@
       </div>
     </div>
 
-    <div class="card" id="goalProgressCard"></div>
-
-    <div class="card" id="waterCard"></div>
-
-    <div class="card" id="exerciseCard"></div>
-
-    <div class="card" id="mealsCard"></div>
-
-    <div class="card" id="finderCard">
+    <div class="today-grid">
+      <div class="today-col">
+        <div class="card" id="goalProgressCard"></div>
+        <div class="card" id="waterCard"></div>
+        <div class="card" id="exerciseCard"></div>
+      </div>
+      <div class="today-col">
+        <div class="card" id="mealsCard"></div>
+        <div class="card" id="finderCard">
       <strong>Add food</strong>
       <select id="mealPicker" style="margin-left:10px">
         <option value="breakfast">Breakfast</option>
@@ -321,14 +376,19 @@
       </select>
       <div class="finder-tabs" style="margin-top:14px">
         <div class="finder-tab active" data-finder="recent">Recent</div>
+        <div class="finder-tab" data-finder="combos">Saved combos</div>
         <div class="finder-tab" data-finder="describe">Describe a meal</div>
         <div class="finder-tab" data-finder="search">Search</div>
-        <div class="finder-tab" data-finder="scan">Scan barcode</div>
         <div class="finder-tab" data-finder="custom">Custom food</div>
       </div>
 
       <div id="finder-recent">
         <div id="recentFoodsList"></div>
+      </div>
+
+      <div id="finder-combos" class="hidden">
+        <p class="sub" style="margin-top:0">Log a whole regular meal in one click. To save a new combo, tap "Save as combo" on any meal above.</p>
+        <div id="mealCombosList"></div>
       </div>
 
       <div id="finder-describe" class="hidden">
@@ -351,6 +411,16 @@
           <div class="field" style="flex:0 0 auto"><button id="foodSearchBtn">Search</button></div>
         </div>
         <div id="foodSearchResults" style="margin-top:10px"></div>
+        <span class="more-toggle" id="barcodeLookupToggle">+ Look up by barcode number</span>
+        <div id="barcodeLookupWrap" class="hidden" style="margin-top:8px">
+          <div class="row">
+            <div class="field">
+              <input type="text" id="manualBarcodeInline" placeholder="Type barcode digits, e.g. 0123456789012">
+            </div>
+            <div class="field" style="flex:0 0 auto"><button id="manualBarcodeInlineBtn" class="secondary">Look up</button></div>
+          </div>
+          <div id="inlineBarcodeResult" style="margin-top:8px"></div>
+        </div>
         <div id="myFoodsSection" style="margin-top:16px">
           <strong style="font-size:0.85rem; color:var(--muted)">YOUR SAVED FOODS</strong>
           <div id="myFoodsList" style="margin-top:8px"></div>
@@ -420,6 +490,8 @@
       </div>
 
       <div id="pickedFoodWrap"></div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -518,7 +590,10 @@
     <div class="card">
       <div class="row" style="justify-content:space-between; align-items:center">
         <strong>Fill this week with your workout coach</strong>
-        <button id="workoutGenerateBtn" class="secondary">Generate this week</button>
+        <div style="display:flex; gap:8px">
+          <button id="workoutRepeatTodayBtn" class="secondary">Repeat last workout today</button>
+          <button id="workoutGenerateBtn" class="secondary">Generate this week</button>
+        </div>
       </div>
       <p class="sub" style="margin:8px 0 0">Only fills empty days — won't touch a day you've already
         planned or already logged. Looks at your age, weight/BMI trend, conditions, equipment, BP, sleep,
@@ -692,6 +767,14 @@
         <div class="micro-line" id="gPctSumNote"></div>
       </div>
 
+      <div style="margin-top:14px">
+        <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.9rem; color:var(--text)">
+          <input type="checkbox" id="gEatBackExercise" style="width:auto">
+          Add burned exercise calories back into my daily calorie target
+        </label>
+        <div class="micro-line">Off by default — keeps your daily calorie target steady on workout days.</div>
+      </div>
+
       <div class="section-label">Water &amp; sodium</div>
       <div class="row">
         <div class="field"><label>Sodium (mg)</label><input type="number" id="gSodium"></div>
@@ -733,6 +816,24 @@
   <!-- MEDICAL VIEW -->
   <div id="view-medical" class="hidden">
     <div class="card">
+      <div class="row" style="justify-content:space-between; align-items:center">
+        <div>
+          <strong>Doctor Visit Summary</strong>
+          <p class="sub" style="margin:4px 0 0">Clean one-page report of your weight, blood pressure, blood sugar, meds, sleep, and workouts to print or save as PDF.</p>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center">
+          <select id="docSummaryDays">
+            <option value="30">Last 30 days</option>
+            <option value="90" selected>Last 90 days</option>
+            <option value="180">Last 6 months</option>
+            <option value="all">All available data</option>
+          </select>
+          <button id="docSummaryBtn">Open summary</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
       <p class="sub" style="margin-top:0">Only visible on this LAN/tailnet — not exposed to the internet.</p>
       <strong>Add a blood pressure reading</strong>
       <div class="row" style="margin-top:10px">
@@ -768,6 +869,49 @@
       <strong>Recent readings</strong>
       <div class="log-scroll">
         <table><thead><tr><th>Date</th><th>Time</th><th>BP</th><th>Category</th><th>Pulse</th><th>Notes</th><th></th></tr></thead><tbody id="bpLogBody"></tbody></table>
+      </div>
+    </div>
+
+    <div class="card">
+      <strong>Blood sugar &amp; A1C</strong>
+      <div class="row" style="margin-top:10px">
+        <div class="field"><label>Date</label><input type="date" id="bgDate"></div>
+        <div class="field"><label>Time</label><input type="time" id="bgTime"></div>
+        <div class="field">
+          <label>Type / timing</label>
+          <select id="bgContext">
+            <option value="fasting">Fasting</option>
+            <option value="before_meal">Before meal</option>
+            <option value="after_meal">After meal (2 hr)</option>
+            <option value="bedtime">Bedtime</option>
+            <option value="a1c">Lab A1C (%)</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+        <div class="field" style="flex:0 0 130px" id="bgValWrap">
+          <label id="bgValLabel">Reading (mg/dL)</label>
+          <input type="number" step="0.1" id="bgValue" placeholder="e.g. 115">
+        </div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <div class="field"><label>Notes</label><input type="text" id="bgNotes" placeholder="optional, e.g. 2 hrs after dinner"></div>
+        <div class="field" style="flex:0 0 auto"><button id="bgAdd">Add reading</button></div>
+      </div>
+      <div id="bgFlagBanner"></div>
+      <p class="sub" style="margin:10px 0 0">Reference ranges follow general ADA guidelines for adults with diabetes — for guidance only, not medical advice.</p>
+    </div>
+
+    <div class="card">
+      <div class="tabs">
+        <div class="tab active" data-bgrange="week">Weekly</div>
+        <div class="tab" data-bgrange="month">Monthly</div>
+        <div class="tab" data-bgrange="year">Yearly</div>
+      </div>
+      <div class="section-label" style="margin-top:0">Blood sugar trend (mg/dL)</div>
+      <div class="stats" id="bgStats"></div>
+      <div id="bgChartHost"></div>
+      <div class="log-scroll" style="margin-top:12px">
+        <table><thead><tr><th>Date</th><th>Time</th><th>Type</th><th>Reading</th><th>Status</th><th>Notes</th><th></th></tr></thead><tbody id="bgLogBody"></tbody></table>
       </div>
     </div>
 
@@ -854,6 +998,16 @@
     </div>
   </div>
 </div>
+<div class="doc-modal hidden" id="docModal">
+  <div class="doc-bar">
+    <strong style="color:#fff">Doctor Visit Summary — Preview</strong>
+    <div style="display:flex; gap:8px">
+      <button id="docPrintBtn">Print / Save as PDF</button>
+      <button class="secondary" id="docCloseBtn">Close</button>
+    </div>
+  </div>
+  <div class="doc-sheet" id="docSheet"></div>
+</div>
 <div class="toast" id="toast"></div>
 <script src="/zxing.min.js"></script>
 <script>
@@ -867,6 +1021,8 @@ let tRange = 'week';
 let tMetric = 'calories';
 let bpEntries = [];
 let bpRange = 'week';
+let glucoseEntries = [];
+let bgRange = 'month';
 let medications = [];
 let medLogEntries = [];
 let sleepEntries = [];
@@ -962,7 +1118,7 @@ async function renderMyFoods(){
     ? '<div class="empty">No saved foods yet — use the form above to add your regulars.</div>'
     : foods.map(f => `
         <div class="food-result" data-pick-id="${f.id}">
-          <div><div>${f.name}${f.brand?' <span class="meta">('+f.brand+')</span>':''}</div>
+          <div><div>${esc(f.name)}${f.brand?' <span class="meta">('+esc(f.brand)+')</span>':''}</div>
             <div class="meta">per ${f.serving_qty} ${f.serving_unit}: ${Math.round(f.calories)} kcal</div></div>
           <button class="del" data-del-id="${f.id}">delete</button>
         </div>`).join('');
@@ -995,7 +1151,7 @@ async function renderRecentFoods(){
     ? '<div class="empty">Nothing logged yet — foods you add will show up here for quick re-adding.</div>'
     : foods.map((f,i) => `
         <div class="food-result" data-recent-idx="${i}">
-          <div><div>${f.name}${f.brand?' <span class="meta">('+f.brand+')</span>':''}</div>
+          <div><div>${esc(f.name)}${f.brand?' <span class="meta">('+esc(f.brand)+')</span>':''}</div>
             <div class="meta">per ${f.serving_qty} ${f.serving_unit}: ${Math.round(f.calories)} kcal</div></div>
         </div>`).join('');
   host.querySelectorAll('[data-recent-idx]').forEach(row => {
@@ -1098,7 +1254,8 @@ async function renderHome(){
     return a;
   }, {calories:0, protein:0, carbs:0, fat:0});
   const burned = exercise.reduce((a,e) => a+e.calories_burned, 0);
-  const calGoal = (currentGoals && currentGoals.calories || 0) + burned;
+  const eatBack = Boolean(currentGoals && currentGoals.eat_back_exercise);
+  const calGoal = (currentGoals && currentGoals.calories || 0) + (eatBack ? burned : 0);
   const calPct = calGoal > 0 ? totals.calories/calGoal : 0;
   const waterGoal = currentGoals && currentGoals.water_oz || 0;
 
@@ -1177,7 +1334,7 @@ async function renderHealthSynopsis(force){
     renderSynopsisBody(res);
   } catch(err){
     document.getElementById('synopsisBody').innerHTML =
-      `<div class="empty">Could not generate a checkup right now (${err.message}). Try Refresh once your Ollama host is reachable.</div>`;
+      `<div class="empty">Could not generate a checkup right now (${err.message}). Try Refresh once Ollama is reachable.</div>`;
     document.getElementById('synopsisMeta').textContent = '';
   }
 }
@@ -1198,11 +1355,11 @@ function renderSynopsisBody(res){
       ${synopsisListHtml(res.needs_attention)}
     </div>`;
   document.getElementById('synopsisMeta').textContent = res.stale
-    ? `Showing the last available checkup from ${res.generated_date} — local AI unreachable for a fresh one (is your Ollama host reachable?)`
+    ? `Showing the last available checkup from ${res.generated_date} — local AI unreachable for a fresh one (is Ollama running?)`
     : `Based on the last 7 days · generated ${res.generated_date === localDateStr() ? 'today' : res.generated_date}`;
 }
 
-// ---- workout wizard (LLM-suggested routine for the week ahead) ----
+// ---- Home workout routine (mirrors real Workout tab calendar; AI suggestion only if empty/requested) ----
 async function renderWorkoutSuggestion(force){
   if(!currentPerson) return;
   const card = document.getElementById('homeWorkoutCard');
@@ -1210,33 +1367,103 @@ async function renderWorkoutSuggestion(force){
     card.innerHTML = `
       <div class="row" style="justify-content:space-between; align-items:center">
         <div class="section-label" style="margin-top:0">This week's workout routine</div>
-        <button id="workoutRefreshBtn" class="secondary">Refresh</button>
+        <div style="display:flex; gap:8px">
+          <button id="workoutOpenTabBtn" class="secondary">Open calendar</button>
+          <button id="workoutRefreshBtn" class="secondary">AI suggest</button>
+        </div>
       </div>
       <div id="workoutBody"><div class="empty">Loading…</div></div>
       <p class="sub" id="workoutMeta" style="margin-top:8px"></p>`;
+    document.getElementById('workoutOpenTabBtn').addEventListener('click', () => switchNav('workout'));
     document.getElementById('workoutRefreshBtn').addEventListener('click', () => renderWorkoutSuggestion(true));
     card.dataset.built = '1';
   }
+  const today = localDateStr();
+  const weekDates = weekDatesFor(today);
+  const dayNames = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+
+  if(!force){
+    try{
+      const [tracked, planned] = await Promise.all([
+        api(`/api/exercise?person=${encodeURIComponent(currentPerson)}&start=${weekDates[0]}&end=${weekDates[6]}`),
+        api(`/api/planned-exercise?person=${encodeURIComponent(currentPerson)}&start=${weekDates[0]}&end=${weekDates[6]}`),
+      ]);
+      if(tracked.length > 0 || planned.length > 0){
+        const html = weekDates.map((d, i) => {
+          const dayDone = tracked.filter(e => e.date === d);
+          const dayPlan = planned.filter(e => e.date === d);
+          const isToday = d === today;
+          const heading = `<div style="margin:${i===0?'0':'10px'} 0 4px"><strong style="${isToday?'color:var(--accent)':''}">${dayNames[i]}${isToday?' (Today)':''}</strong> <span class="sub" style="font-size:0.78rem">${d.slice(5)}</span></div>`;
+          if(dayDone.length === 0 && dayPlan.length === 0){
+            return `${heading}<div class="exercise-item" style="padding-left:12px; color:var(--muted)"><div>Rest</div></div>`;
+          }
+          const doneHtml = dayDone.map(e => `
+            <div class="exercise-item" style="padding-left:12px; color:var(--accent2)">
+              <div>✓ ${esc(e.activity)}${e.duration_min ? ' — '+e.duration_min+' min' : ''} — ${e.calories_burned.toFixed(0)} kcal</div>
+              <span style="font-size:0.78rem; font-weight:600">Done</span>
+            </div>`).join('');
+          const planHtml = dayPlan.map(e => `
+            <div class="exercise-item" style="padding-left:12px">
+              <div>${e.time ? e.time+' — ' : ''}${esc(e.activity)}${e.duration_min ? ' — '+e.duration_min+' min' : ''}</div>
+              <button class="secondary" data-home-done-id="${e.id}" data-home-done-date="${d}" data-home-done-activity="${e.activity.replace(/"/g,'&quot;')}" data-home-done-duration="${e.duration_min||0}">✓ Log</button>
+            </div>`).join('');
+          return heading + doneHtml + planHtml;
+        }).join('');
+        document.getElementById('workoutBody').innerHTML = html;
+        document.getElementById('workoutMeta').textContent = `Synced with your Workout tab (${weekDates[0]} – ${weekDates[6]}). Tap ✓ Log on any planned item when finished.`;
+        document.getElementById('workoutBody').querySelectorAll('[data-home-done-id]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const d = btn.dataset.homeDoneDate;
+            const act = btn.dataset.homeDoneActivity;
+            const dur = parseFloat(btn.dataset.homeDoneDuration) || 0;
+            if(await logWorkoutSegment(currentPerson, d, act, dur)){
+              await api(`/api/planned-exercise?person=${encodeURIComponent(currentPerson)}&id=${btn.dataset.homeDoneId}`, {method:'DELETE'});
+              toast(`Logged ${act}`);
+              renderHome();
+              if(diaryDate.value === d) refreshToday();
+            }
+          });
+        });
+        return;
+      }
+    } catch(err){ /* fall through to AI suggestion */ }
+  }
+
   if(force) document.getElementById('workoutBody').innerHTML = '<div class="empty">Your workout coach is reviewing your recent history…</div>';
   try{
-    const url = `/api/workout-suggestion?person=${encodeURIComponent(currentPerson)}&client_date=${localDateStr()}${force ? '&force=1' : ''}`;
+    const url = `/api/workout-suggestion?person=${encodeURIComponent(currentPerson)}&client_date=${today}${force ? '&force=1' : ''}`;
     const res = await api(url);
     renderWorkoutBody(res);
   } catch(err){
     document.getElementById('workoutBody').innerHTML =
-      `<div class="empty">Could not generate a routine right now (${err.message}). Make sure your age/height/conditions are set on the Weight tab, then try Refresh.</div>`;
+      `<div class="empty">Could not generate a routine right now (${err.message}). Make sure your age/height/conditions are set on the Weight tab, then try AI suggest.</div>`;
     document.getElementById('workoutMeta').textContent = '';
   }
 }
 
+function estimateMetForActivity(activity){
+  const lower = (activity || '').toLowerCase();
+  const exact = MET_TABLE.find(a => a.met && a.name.toLowerCase() === lower);
+  if(exact) return exact.met;
+  if(/stretch|cooldown|cool down|warm-up|warm up|warmup|mobility/.test(lower)) return 2.5;
+  if(/pushup|push-up|push up|situp|sit-up|sit up|squat|burpee|lunge|plank|crunch|jumping jack|calisthenics|bodyweight/.test(lower)) return 7.0;
+  if(/kettlebell|\bkb\b/.test(lower)) return 6.0;
+  if(/treadmill|walk|march/.test(lower)) return 3.5;
+  if(/run|jog|sprint/.test(lower)) return 9.0;
+  if(/hiit|circuit|interval/.test(lower)) return 8.0;
+  if(/yoga/.test(lower)) return 3.0;
+  if(/bike|cycl/.test(lower)) return 7.5;
+  if(/swim/.test(lower)) return 7.0;
+  if(/weight|lift|dumbbell|barbell|strength/.test(lower)) return 5.0;
+  return 5.0;
+}
+
 // Shared by the Home routine card and the Workout calendar tab -- estimates
-// calories burned the same way the manual exercise logger does (MET x
-// weight), falling back to a moderate default MET when the AI-suggested
-// activity name doesn't exactly match an entry in MET_TABLE.
+// calories burned from activity MET x current weight x duration.
 async function logWorkoutSegment(person, date, activity, durationMin){
   const lastWeight = weightEntries.length ? weightEntries[weightEntries.length-1].lb : null;
   if(!lastWeight){ toast('Log a weight entry first so we can estimate calories burned'); return false; }
-  const met = (MET_TABLE.find(a => a.name.toLowerCase() === activity.toLowerCase()) || {met: 5.0}).met;
+  const met = estimateMetForActivity(activity);
   const weightKg = lastWeight * 0.453592;
   const caloriesBurned = (met * 3.5 * weightKg / 200) * durationMin;
   await api('/api/exercise', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
@@ -1327,41 +1554,113 @@ async function refreshToday(){
 
 // ---------- exercise ----------
 const MET_TABLE = [
-  {name:'Walking', met:3.5}, {name:'Running', met:9.8}, {name:'Cycling', met:7.5},
-  {name:'Weight lifting', met:5.0}, {name:'Swimming', met:7.0}, {name:'Yoga', met:3.0},
-  {name:'HIIT', met:8.0}, {name:'Elliptical', met:5.0}, {name:'Hiking', met:6.0},
-  {name:'Basketball', met:6.5}, {name:'Custom', met:null},
+  {name:'Stretching', met:2.5},
+  {name:'Bodyweight / Calisthenics', met:5.5},
+  {name:'Bodyweight (vigorous)', met:8.0},
+  {name:'Kettlebell', met:6.0},
+  {name:'Treadmill walk', met:3.5},
+  {name:'Walking', met:3.5},
+  {name:'Running', met:9.8},
+  {name:'Cycling', met:7.5},
+  {name:'Weight lifting', met:5.0},
+  {name:'Swimming', met:7.0},
+  {name:'Yoga', met:3.0},
+  {name:'HIIT', met:8.0},
+  {name:'Elliptical', met:5.0},
+  {name:'Hiking', met:6.0},
+  {name:'Basketball', met:6.5},
+  {name:'Custom', met:null},
 ];
 
 function renderExercise(){
   const card = document.getElementById('exerciseCard');
   const totalBurned = todaysExercise.reduce((a,e)=>a+e.calories_burned, 0);
   const rows = todaysExercise.map(e => `
-    <div class="exercise-item">
-      <div>${e.activity}${e.duration_min ? ' — '+e.duration_min+' min' : ''} — ${e.calories_burned.toFixed(0)} kcal burned</div>
-      <button class="del" data-ex-id="${e.id}">delete</button>
+    <div class="exercise-item" data-ex-row="${e.id}">
+      <div>${esc(e.activity)}${e.duration_min ? ' — '+e.duration_min+' min' : ''} — ${e.calories_burned.toFixed(0)} kcal burned</div>
+      <div class="row-actions">
+        <button class="edit-btn" data-ex-edit="${e.id}">edit</button>
+        <button class="del" data-ex-id="${e.id}">delete</button>
+      </div>
     </div>`).join('');
   card.innerHTML = `
     <div class="row" style="justify-content:space-between; align-items:center">
-      <strong>Exercise</strong><span>${totalBurned.toFixed(0)} kcal burned today</span>
+      <strong>Exercise</strong>
+      <div style="display:flex; gap:10px; align-items:center">
+        <span>${totalBurned.toFixed(0)} kcal burned today</span>
+        <button id="exRepeatBtn" class="secondary" style="padding:6px 10px; font-size:0.82rem">Repeat last workout</button>
+      </div>
     </div>
     ${rows}
     <div class="row" style="margin-top:10px">
-      <div class="field" style="flex:0 0 160px">
+      <div class="field" style="flex:0 0 190px">
         <label>Activity</label>
         <select id="exActivity">${MET_TABLE.map(a=>`<option value="${a.name}">${a.name}</option>`).join('')}</select>
       </div>
-      <div class="field" style="flex:0 0 110px" id="exDurationField">
-        <label>Minutes</label>
-        <input type="number" id="exDuration" value="30">
+      <div class="field hidden" style="flex:1 1 160px" id="exCustomNameField">
+        <label>Custom name</label>
+        <input type="text" id="exCustomName" placeholder="e.g. Pushups">
       </div>
-      <div class="field hidden" style="flex:0 0 140px" id="exManualCalField">
-        <label>Calories burned</label>
-        <input type="number" id="exManualCal">
+      <div class="field" style="flex:0 0 100px" id="exDurationField">
+        <label>Minutes</label>
+        <input type="number" id="exDuration" value="15">
+      </div>
+      <div class="field hidden" style="flex:0 0 130px" id="exManualCalField">
+        <label>Calories (optional)</label>
+        <input type="number" id="exManualCal" placeholder="auto">
       </div>
       <div class="field" style="flex:0 0 auto"><button id="exLogBtn">Log exercise</button></div>
     </div>
   `;
+  const repeatBtn = document.getElementById('exRepeatBtn');
+  if(repeatBtn){
+    repeatBtn.addEventListener('click', async () => {
+      try{
+        const res = await api('/api/exercise/repeat', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+          person: currentPerson, from_date: addDays(diaryDate.value, -1), to_date: diaryDate.value,
+        })});
+        toast(`Copied ${res.copied} exercise${res.copied===1?'':'s'} from ${res.from_date}`);
+        refreshToday();
+      }catch(err){ toast(err.message); }
+    });
+  }
+  card.querySelectorAll('[data-ex-edit]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const e = todaysExercise.find(x => String(x.id) === btn.dataset.exEdit);
+      if(!e) return;
+      const rowEl = btn.closest('[data-ex-row]');
+      rowEl.outerHTML = `<div class="inline-edit" data-ex-editing="${e.id}">
+        <input type="text" class="ed-act" value="${esc(e.activity)}" style="flex:1; min-width:140px">
+        <input type="number" class="ed-dur" value="${e.duration_min ?? ''}" placeholder="min" style="width:76px">
+        <span class="macro">min</span>
+        <input type="number" class="ed-cal" value="${Math.round(e.calories_burned)}" placeholder="kcal" style="width:84px">
+        <span class="macro">kcal</span>
+        <button class="ed-save" style="padding:6px 12px">Save</button>
+        <button class="secondary ed-cancel" style="padding:6px 10px">Cancel</button>
+      </div>`;
+      const ed = card.querySelector(`[data-ex-editing="${e.id}"]`);
+      ed.querySelector('.ed-dur').addEventListener('input', () => {
+        const d = parseFloat(ed.querySelector('.ed-dur').value) || 0;
+        const lastW = weightEntries.length ? weightEntries[weightEntries.length-1].lb : null;
+        if(d > 0 && lastW){
+          const met = estimateMetForActivity(ed.querySelector('.ed-act').value);
+          ed.querySelector('.ed-cal').value = Math.round((met * 3.5 * (lastW * 0.453592) / 200) * d);
+        }
+      });
+      ed.querySelector('.ed-cancel').addEventListener('click', () => renderExercise());
+      ed.querySelector('.ed-save').addEventListener('click', async () => {
+        const act = ed.querySelector('.ed-act').value.trim();
+        const dur = parseFloat(ed.querySelector('.ed-dur').value);
+        const cal = parseFloat(ed.querySelector('.ed-cal').value);
+        if(!act || isNaN(cal) || cal < 0){ toast('Enter activity and calories'); return; }
+        await api('/api/exercise', {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+          person: currentPerson, id: e.id, activity: act, duration_min: isNaN(dur) ? null : dur, calories_burned: cal,
+        })});
+        toast('Updated exercise');
+        refreshToday();
+      });
+    });
+  });
   card.querySelectorAll('[data-ex-id]').forEach(btn => {
     btn.addEventListener('click', async () => {
       await api(`/api/exercise?person=${encodeURIComponent(currentPerson)}&id=${btn.dataset.exId}`, {method:'DELETE'});
@@ -1369,23 +1668,33 @@ function renderExercise(){
     });
   });
   const activitySelect = document.getElementById('exActivity');
-  const durationField = document.getElementById('exDurationField');
+  const customNameField = document.getElementById('exCustomNameField');
   const manualField = document.getElementById('exManualCalField');
   activitySelect.addEventListener('change', () => {
     const isCustom = activitySelect.value === 'Custom';
-    durationField.classList.toggle('hidden', isCustom);
+    customNameField.classList.toggle('hidden', !isCustom);
     manualField.classList.toggle('hidden', !isCustom);
   });
   document.getElementById('exLogBtn').addEventListener('click', async () => {
-    const activity = activitySelect.value;
-    const entry = MET_TABLE.find(a => a.name === activity);
-    let caloriesBurned, durationMin;
-    if(activity === 'Custom'){
-      caloriesBurned = parseFloat(document.getElementById('exManualCal').value) || 0;
-      durationMin = null;
-      if(caloriesBurned <= 0){ toast('Enter calories burned'); return; }
+    const selected = activitySelect.value;
+    const entry = MET_TABLE.find(a => a.name === selected);
+    let activity = selected;
+    let caloriesBurned = 0;
+    let durationMin = parseFloat(document.getElementById('exDuration').value) || 0;
+    if(selected === 'Custom'){
+      activity = (document.getElementById('exCustomName').value || '').trim() || 'Custom';
+      const manualCal = parseFloat(document.getElementById('exManualCal').value) || 0;
+      if(manualCal > 0){
+        caloriesBurned = manualCal;
+        durationMin = durationMin > 0 ? durationMin : null;
+      }else if(durationMin > 0){
+        const lastWeight = weightEntries.length ? weightEntries[weightEntries.length-1].lb : null;
+        if(!lastWeight){ toast('Log a weight entry or enter calories burned'); return; }
+        caloriesBurned = (estimateMetForActivity(activity) * 3.5 * (lastWeight * 0.453592) / 200) * durationMin;
+      }else{
+        toast('Enter minutes or calories burned'); return;
+      }
     }else{
-      durationMin = parseFloat(document.getElementById('exDuration').value) || 0;
       if(durationMin <= 0){ toast('Enter a duration'); return; }
       const lastWeight = weightEntries.length ? weightEntries[weightEntries.length-1].lb : null;
       if(!lastWeight){ toast('Log a weight entry first so we can estimate calories burned'); return; }
@@ -1443,24 +1752,71 @@ function renderMeals(entries){
     const totalCal = items.reduce((a,b)=>a+b.calories,0);
     const mealGoal = currentGoals && currentGoals[m+'_cal'];
     const calLabel = mealGoal > 0 ? `${totalCal.toFixed(0)} / ${mealGoal.toFixed(0)} kcal` : `${totalCal.toFixed(0)} kcal`;
-    sec.innerHTML = `<div class="meal-title"><span>${labels[m]}</span><span class="macro">${calLabel}</span></div>`;
+    const saveBtn = items.length > 0 ? `<button class="edit-btn" data-save-combo="${m}" style="font-size:0.8rem">Save as combo</button>` : '';
+    sec.innerHTML = `<div class="meal-title"><span>${labels[m]}</span><span style="display:flex; gap:10px; align-items:center">${saveBtn}<span class="macro">${calLabel}</span></span></div>`;
     if(items.length === 0){
       sec.innerHTML += '<div class="macro" style="padding:6px 0">Nothing logged</div>';
     }
     items.forEach(it => {
       const row = document.createElement('div');
       row.className = 'meal-item';
+      row.dataset.diaryRow = it.id;
       const hasMicro = it.sodium || it.sugar || it.fiber;
       const netCarbs = it.carbs - (it.fiber || 0);
       row.innerHTML = `<div>
-          <div class="name">${it.name}${it.brand ? ' <span class="macro">('+it.brand+')</span>' : ''}</div>
-          <div class="macro">${it.servings_logged}× ${it.serving_qty} ${it.serving_unit} — ${it.calories.toFixed(0)} kcal, P${it.protein.toFixed(0)} C${it.carbs.toFixed(0)} F${it.fat.toFixed(0)}</div>
+          <div class="name">${esc(it.name)}${it.brand ? ' <span class="macro">('+esc(it.brand)+')</span>' : ''}</div>
+          <div class="macro">${it.servings_logged}× ${it.serving_qty} ${esc(it.serving_unit)} — ${it.calories.toFixed(0)} kcal, P${it.protein.toFixed(0)} C${it.carbs.toFixed(0)} F${it.fat.toFixed(0)}</div>
           ${hasMicro ? `<div class="micro-line">Net carbs ${netCarbs.toFixed(0)}g · Na ${it.sodium.toFixed(0)}mg · Sugar ${it.sugar.toFixed(0)}g · Fiber ${it.fiber.toFixed(0)}g</div>` : ''}
         </div>
-        <button class="del" data-id="${it.id}">delete</button>`;
+        <div class="row-actions">
+          <button class="edit-btn" data-edit-id="${it.id}">edit</button>
+          <button class="del" data-id="${it.id}">delete</button>
+        </div>`;
       sec.appendChild(row);
     });
     card.appendChild(sec);
+  });
+  card.querySelectorAll('[data-save-combo]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const m = btn.dataset.saveCombo;
+      const items = entries.filter(e => e.meal === m);
+      if(!items.length) return;
+      const defName = `My ${labels[m]}`;
+      const name = prompt('Name this meal combo:', defName);
+      if(!name || !name.trim()) return;
+      await api('/api/meal-combos', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+        person: currentPerson, name: name.trim(), items,
+      })});
+      toast(`Saved combo "${name.trim()}"`);
+      renderMealCombos();
+    });
+  });
+  card.querySelectorAll('[data-edit-id]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const it = entries.find(x => String(x.id) === btn.dataset.editId);
+      if(!it) return;
+      const row = btn.closest('[data-diary-row]');
+      row.outerHTML = `<div class="inline-edit" data-diary-editing="${it.id}">
+        <span style="font-weight:600; flex:1; min-width:120px">${esc(it.name)}</span>
+        <label style="margin:0">Servings</label>
+        <input type="number" step="0.25" class="ed-serv" value="${it.servings_logged}" style="width:76px">
+        <select class="ed-meal">${meals.map(m => `<option value="${m}" ${m===it.meal?'selected':''}>${labels[m]}</option>`).join('')}</select>
+        <button class="ed-save" style="padding:6px 12px">Save</button>
+        <button class="secondary ed-cancel" style="padding:6px 10px">Cancel</button>
+      </div>`;
+      const ed = card.querySelector(`[data-diary-editing="${it.id}"]`);
+      ed.querySelector('.ed-cancel').addEventListener('click', () => renderMeals(entries));
+      ed.querySelector('.ed-save').addEventListener('click', async () => {
+        const serv = parseFloat(ed.querySelector('.ed-serv').value);
+        const meal = ed.querySelector('.ed-meal').value;
+        if(!serv || serv <= 0){ toast('Servings must be positive'); return; }
+        await api('/api/diary', {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+          person: currentPerson, id: it.id, servings_logged: serv, meal,
+        })});
+        toast('Updated meal entry');
+        refreshToday();
+      });
+    });
   });
   card.querySelectorAll('.del').forEach(btn => {
     btn.addEventListener('click', async () => {
@@ -1469,6 +1825,48 @@ function renderMeals(entries){
       renderRecentFoods();
     });
   });
+}
+
+async function renderMealCombos(){
+  const host = document.getElementById('mealCombosList');
+  if(!host || !currentPerson) return;
+  try{
+    const combos = await api(`/api/meal-combos?person=${encodeURIComponent(currentPerson)}`);
+    if(!combos.length){
+      host.innerHTML = '<div class="empty">No saved combos yet — log a meal above and click "Save as combo".</div>';
+      return;
+    }
+    host.innerHTML = combos.map(c => `
+      <div class="food-result" style="cursor:default">
+        <div>
+          <div style="font-weight:600">${esc(c.name)}</div>
+          <div class="meta">${c.items.map(i => esc(i.name)).join(' + ')}</div>
+          <div class="meta">${c.calories.toFixed(0)} kcal · P${c.protein.toFixed(0)} C${c.carbs.toFixed(0)} F${c.fat.toFixed(0)}</div>
+        </div>
+        <div class="row-actions">
+          <button data-log-combo="${c.id}" style="padding:6px 12px">Log combo</button>
+          <button class="del" data-del-combo="${c.id}">delete</button>
+        </div>
+      </div>`).join('');
+    host.querySelectorAll('[data-log-combo]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const meal = document.getElementById('mealPicker').value;
+        const res = await api('/api/meal-combos/log', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+          person: currentPerson, id: parseInt(btn.dataset.logCombo, 10), date: diaryDate.value, meal,
+        })});
+        toast(`Logged ${res.name} (${res.logged} items) to ${meal}`);
+        refreshToday();
+      });
+    });
+    host.querySelectorAll('[data-del-combo]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        await api(`/api/meal-combos?person=${encodeURIComponent(currentPerson)}&id=${btn.dataset.delCombo}`, {method:'DELETE'});
+        renderMealCombos();
+      });
+    });
+  }catch(err){
+    host.innerHTML = `<div class="sub">Could not load combos (${err.message}).</div>`;
+  }
 }
 
 async function loadGoals(){
@@ -1501,11 +1899,16 @@ function renderGoalProgress(entries){
     return a;
   }, Object.fromEntries(allKeys.map(k=>[k,0])));
   const exerciseBurned = todaysExercise.reduce((a,e)=>a+e.calories_burned, 0);
-  const calorieGoal = (currentGoals.calories||0) + exerciseBurned;
+  const eatBack = Boolean(currentGoals && currentGoals.eat_back_exercise);
+  const calorieGoal = (currentGoals.calories||0) + (eatBack ? exerciseBurned : 0);
 
   let html = '<div class="section-label">Macros</div>';
   html += goalBarRow('Calories', totals.calories, calorieGoal, 'kcal');
-  if(exerciseBurned > 0) html += `<div class="micro-line">Includes +${exerciseBurned.toFixed(0)} kcal from exercise</div>`;
+  if(exerciseBurned > 0){
+    html += eatBack
+      ? `<div class="micro-line">Includes +${exerciseBurned.toFixed(0)} kcal from exercise</div>`
+      : `<div class="micro-line">Exercise burned today: ${exerciseBurned.toFixed(0)} kcal (not added to food target)</div>`;
+  }
   html += '<div style="height:10px"></div>';
   html += goalBarRow('Protein', totals.protein, currentGoals.protein||0, 'g') + '<div style="height:10px"></div>';
   html += goalBarRow('Carbs', totals.carbs, currentGoals.carbs||0, 'g') + '<div style="height:10px"></div>';
@@ -1531,11 +1934,12 @@ document.querySelectorAll('#finderCard .finder-tab').forEach(ft => {
   ft.addEventListener('click', () => {
     document.querySelectorAll('#finderCard .finder-tab').forEach(t => t.classList.remove('active'));
     ft.classList.add('active');
-    ['recent','describe','search','scan','custom'].forEach(f => {
+    ['recent','combos','describe','search','scan','custom'].forEach(f => {
       document.getElementById('finder-'+f).classList.toggle('hidden', f !== ft.dataset.finder);
     });
     if(ft.dataset.finder !== 'scan') stopScan();
     if(ft.dataset.finder === 'recent') renderRecentFoods();
+    if(ft.dataset.finder === 'combos') renderMealCombos();
   });
 });
 
@@ -1565,7 +1969,7 @@ async function doFoodSearch(){
   all.forEach(f => {
     const div = document.createElement('div');
     div.className = 'food-result';
-    div.innerHTML = `<div><div>${f.name}${f.brand?' <span class="meta">('+f.brand+')</span>':''}</div>
+    div.innerHTML = `<div><div>${esc(f.name)}${f.brand?' <span class="meta">('+esc(f.brand)+')</span>':''}</div>
       <div class="meta">${f._tag} · per ${f.serving_qty} ${f.serving_unit}: ${Math.round(f.calories)} kcal</div></div>`;
     div.addEventListener('click', () => pickFood(f));
     host.appendChild(div);
@@ -1586,15 +1990,15 @@ async function doParseMealText(){
     res = await api('/api/parse-meal-text', {method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({text, person: currentPerson})});
   }catch(err){
-    host.innerHTML = '<div class="empty">Local AI unreachable (is your Ollama host reachable?)</div>';
+    host.innerHTML = '<div class="empty">Local AI unreachable (is Ollama running?)</div>';
     return;
   }
   host.innerHTML = '';
   (res.items||[]).forEach(f => {
     const div = document.createElement('div');
     div.className = 'food-result';
-    div.innerHTML = `<div><div>${f.name}${f.brand?' <span class="meta">('+f.brand+')</span>':''}</div>
-      <div class="meta">${f.portion_note} — ${Math.round(f.calories)} kcal, P${f.protein.toFixed(0)} C${f.carbs.toFixed(0)} F${f.fat.toFixed(0)}</div></div>`;
+    div.innerHTML = `<div><div>${esc(f.name)}${f.brand?' <span class="meta">('+esc(f.brand)+')</span>':''}</div>
+      <div class="meta">${esc(f.portion_note)} — ${Math.round(f.calories)} kcal, P${f.protein.toFixed(0)} C${f.carbs.toFixed(0)} F${f.fat.toFixed(0)}</div></div>`;
     div.addEventListener('click', () => pickFood(f));
     host.appendChild(div);
   });
@@ -1612,6 +2016,22 @@ async function doParseMealText(){
 // ---- barcode scan ----
 document.getElementById('startScanBtn').addEventListener('click', startScan);
 document.getElementById('stopScanBtn').addEventListener('click', stopScan);
+document.getElementById('barcodeLookupToggle').addEventListener('click', () => {
+  document.getElementById('barcodeLookupWrap').classList.toggle('hidden');
+});
+document.getElementById('manualBarcodeInlineBtn').addEventListener('click', async () => {
+  const code = document.getElementById('manualBarcodeInline').value.trim();
+  const host = document.getElementById('inlineBarcodeResult');
+  if(!code){ toast('Type a barcode first'); return; }
+  host.innerHTML = '<div class="sub">Looking up barcode…</div>';
+  try{
+    const food = await api('/api/barcode/' + encodeURIComponent(code));
+    host.innerHTML = '';
+    host.appendChild(foodResultRow(food));
+  }catch(err){
+    host.innerHTML = `<div class="sub">Not found (${err.message}).</div>`;
+  }
+});
 document.getElementById('manualBarcodeBtn').addEventListener('click', () => {
   const code = document.getElementById('manualBarcode').value.trim();
   if(code) lookupBarcode(code);
@@ -1646,7 +2066,7 @@ async function lookupBarcode(code){
     host.innerHTML = '';
     const div = document.createElement('div');
     div.className = 'food-result';
-    div.innerHTML = `<div><div>${f.name}${f.brand?' <span class="meta">('+f.brand+')</span>':''}</div>
+    div.innerHTML = `<div><div>${esc(f.name)}${f.brand?' <span class="meta">('+esc(f.brand)+')</span>':''}</div>
       <div class="meta">per ${f.serving_qty} ${f.serving_unit}: ${Math.round(f.calories)} kcal</div></div>`;
     div.addEventListener('click', () => pickFood(f));
     host.appendChild(div);
@@ -1869,6 +2289,17 @@ document.getElementById('workoutAddBtn').addEventListener('click', async () => {
   renderWorkoutWeek();
 });
 
+document.getElementById('workoutRepeatTodayBtn').addEventListener('click', async () => {
+  try{
+    const today = localDateStr();
+    const res = await api('/api/exercise/repeat', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+      person: currentPerson, from_date: addDays(today, -1), to_date: today,
+    })});
+    toast(`Copied ${res.copied} exercise${res.copied===1?'':'s'} from ${res.from_date} to today`);
+    renderWorkoutWeek();
+    if(diaryDate.value === today) refreshToday();
+  }catch(err){ toast(err.message); }
+});
 document.getElementById('workoutGenerateBtn').addEventListener('click', async () => {
   if(!currentPerson) return;
   const weekDates = weekDatesFor(workoutWeekRefDate);
@@ -2035,7 +2466,7 @@ function showMealDetail(it){
 async function generateMealRecipe(it){
   const fail = () => {
     const note = document.getElementById('mealDetailRecipeNote');
-    if(note) note.textContent = 'Local AI unreachable (is your Ollama host reachable?) — showing what\'s on file only.';
+    if(note) note.textContent = 'Local AI unreachable (is Ollama running?) — showing what\'s on file only.';
   };
   try{
     const res = await api('/api/plan/generate-recipe', {method:'POST',
@@ -2067,7 +2498,7 @@ async function renderPlanFinderRecent(){
     ? '<div class="empty">Nothing logged yet — once you log some meals they\'ll show up here to plan with.</div>'
     : foods.map((f,i) => `
         <div class="food-result" data-recent-idx="${i}">
-          <div><div>${f.name}${f.brand?' <span class="meta">('+f.brand+')</span>':''}</div>
+          <div><div>${esc(f.name)}${f.brand?' <span class="meta">('+esc(f.brand)+')</span>':''}</div>
             <div class="meta">per ${f.serving_qty} ${f.serving_unit}: ${Math.round(f.calories)} kcal</div></div>
         </div>`).join('');
   host.querySelectorAll('[data-recent-idx]').forEach(row => {
@@ -2082,7 +2513,7 @@ async function renderPlanFinderCustom(){
     ? '<div class="empty">No saved foods yet — add some from the Today tab\'s Custom Food form.</div>'
     : foods.map((f,i) => `
         <div class="food-result" data-custom-idx="${i}">
-          <div><div>${f.name}${f.brand?' <span class="meta">('+f.brand+')</span>':''}</div>
+          <div><div>${esc(f.name)}${f.brand?' <span class="meta">('+esc(f.brand)+')</span>':''}</div>
             <div class="meta">per ${f.serving_qty} ${f.serving_unit}: ${Math.round(f.calories)} kcal</div></div>
         </div>`).join('');
   host.querySelectorAll('[data-custom-idx]').forEach(row => {
@@ -2104,7 +2535,7 @@ async function doPlanFoodSearch(){
   all.forEach(f => {
     const div = document.createElement('div');
     div.className = 'food-result';
-    div.innerHTML = `<div><div>${f.name}${f.brand?' <span class="meta">('+f.brand+')</span>':''}</div>
+    div.innerHTML = `<div><div>${esc(f.name)}${f.brand?' <span class="meta">('+esc(f.brand)+')</span>':''}</div>
       <div class="meta">${f._tag} · per ${f.serving_qty} ${f.serving_unit}: ${Math.round(f.calories)} kcal</div></div>`;
     div.addEventListener('click', () => pickFoodForPlan(f));
     host.appendChild(div);
@@ -2239,7 +2670,7 @@ async function mealWizFetchAiIdeas(){
     })});
     return res.ideas || [];
   } catch(err) {
-    return null; // local AI unreachable (Ollama host down, etc) -- distinct from "returned nothing"
+    return null; // local AI unreachable (Ollama host off, etc) -- distinct from "returned nothing"
   }
 }
 
@@ -2301,13 +2732,13 @@ async function mealWizRenderSuggestions(card){
     ? '<div class="empty">Nothing matched — try a different mood, or use the regular search below once you exit the wizard.</div>'
     : suggestions.map((f,i) => `
         <div class="food-result" data-sugg-idx="${i}">
-          <div><div>${f.name}${f.brand?' <span class="meta">('+f.brand+')</span>':''}</div>
+          <div><div>${esc(f.name)}${f.brand?' <span class="meta">('+esc(f.brand)+')</span>':''}</div>
             <div class="meta">per ${f.serving_qty} ${f.serving_unit}: ${Math.round(f.calories)} kcal${f.source==='recent'?" · you've had this before":f.source==='custom'?' · your saved food':f.source==='ai'?` · AI idea: "${f.aiIdea}"`:''}</div></div>
         </div>`).join('');
   card.innerHTML = `
     <div class="wiz-step-label">Step 3 of 4</div>
     <div class="wiz-title">Here's a few ideas for ${mealWizData.meal}</div>
-    ${mealWizData.aiUnavailable ? '<div class="micro-line">Local AI unreachable (is your Ollama host reachable?) — showing your history and USDA search instead.</div>' : ''}
+    ${mealWizData.aiUnavailable ? '<div class="micro-line">Local AI unreachable (is Ollama running?) — showing your history and USDA search instead.</div>' : ''}
     <div id="mwSuggList">${list}</div>
     <div class="wiz-nav">
       <button class="secondary" id="mwBack">Back</button>
@@ -2331,7 +2762,7 @@ function mealWizRenderSchedule(card){
   const dayLabels = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
   card.innerHTML = `
     <div class="wiz-step-label">Step 4 of 4</div>
-    <div class="wiz-title">${f.name}${f.brand?' <span class="meta">('+f.brand+')</span>':''}</div>
+    <div class="wiz-title">${esc(f.name)}${f.brand?' <span class="meta">('+esc(f.brand)+')</span>':''}</div>
     <div class="row" style="margin-top:8px">
       <div class="field" style="flex:0 0 140px"><label>Servings</label><input type="number" id="mwServings" value="1" step="0.25"></div>
       <div class="field" style="flex:0 0 160px"><label>Meal</label>
@@ -2499,13 +2930,13 @@ function renderChatPlanReview(res){
     const f = d.food;
     const ingredientsLine = (d.ingredients && d.ingredients.length)
       ? `<div class="micro-line" style="margin-top:2px">Shopping list: ${d.ingredients.join(', ')}</div>`
-      : `<div class="micro-line" style="margin-top:2px; color:var(--warn)">No ingredients given — "${d.dish}" will go to the shopping list as-is</div>`;
+      : `<div class="micro-line" style="margin-top:2px; color:var(--warn)">No ingredients given — "${esc(d.dish)}" will go to the shopping list as-is</div>`;
     return `<div class="food-result" style="cursor:default">
       <label style="display:flex; align-items:flex-start; gap:10px; cursor:pointer; width:100%">
         <input type="checkbox" class="chat-plan-check" data-idx="${i}" checked style="width:auto; flex:0 0 auto; margin-top:3px">
         <div style="flex:1">
-          <div><strong>Day ${d.day_offset+1} · ${mealLabels[d.meal]||d.meal}</strong> — ${d.dish}</div>
-          <div class="meta">nutrition matched to: ${f.name}${f.brand?' ('+f.brand+')':''} — per ${f.serving_qty} ${f.serving_unit}: ${Math.round(f.calories)} kcal</div>
+          <div><strong>Day ${d.day_offset+1} · ${mealLabels[d.meal]||d.meal}</strong> — ${esc(d.dish)}</div>
+          <div class="meta">nutrition matched to: ${esc(f.name)}${f.brand?' ('+esc(f.brand)+')':''} — per ${f.serving_qty} ${f.serving_unit}: ${Math.round(f.calories)} kcal</div>
           ${ingredientsLine}
         </div>
       </label>
@@ -2573,16 +3004,21 @@ function loadGoalsIntoForm(){
   Object.entries(GOAL_FIELD_MAP).forEach(([elId, key]) => {
     document.getElementById(elId).value = currentGoals && currentGoals[key] ? currentGoals[key] : '';
   });
+  const eb = document.getElementById('gEatBackExercise');
+  if(eb) eb.checked = Boolean(currentGoals && currentGoals.eat_back_exercise);
 }
 document.getElementById('gSaveBtn').addEventListener('click', async () => {
-  const payload = {person: currentPerson};
+  const payload = Object.assign({}, currentGoals || {}, {person: currentPerson});
   Object.entries(GOAL_FIELD_MAP).forEach(([elId, key]) => {
     payload[key] = parseFloat(document.getElementById(elId).value) || 0;
   });
+  const eb = document.getElementById('gEatBackExercise');
+  payload.eat_back_exercise = eb && eb.checked ? 1 : 0;
   await api('/api/goals', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
-  currentGoals = payload;
+  await loadGoals();
   toast('Goals saved');
   refreshToday();
+  if(activeView === 'home') renderHome();
 });
 
 document.getElementById('gPctToggle').addEventListener('click', () => {
@@ -3102,11 +3538,11 @@ function weightSeriesForRange(range){
   const today = localDateStr();
   if(range === 'week'){
     const from = addDays(today, -7);
-    return weightEntries.filter(e => e.date >= from).map(e => ({y: e.lb, label: e.date.slice(5)}));
+    return weightEntries.filter(e => e.date >= from).map(e => ({y: e.lb, label: e.date.slice(5), date: e.date}));
   }
   if(range === 'month'){
     const from = addDays(today, -30);
-    return weightEntries.filter(e => e.date >= from).map(e => ({y: e.lb, label: e.date.slice(5)}));
+    return weightEntries.filter(e => e.date >= from).map(e => ({y: e.lb, label: e.date.slice(5), date: e.date}));
   }
   const from = addDays(today, -365);
   const recent = weightEntries.filter(e => e.date >= from);
@@ -3128,8 +3564,36 @@ function renderWeightLog(){
       ? `<img class="wphoto-thumb" data-date="${en.date}" src="${weightPhotoUrl(en.date)}" alt="Progress photo for ${en.date}">`
       : `<button class="wphoto-add" data-date="${en.date}" title="Add a photo">+</button>`;
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${en.date}</td><td>${display.toFixed(1)} ${unit}</td><td>${photoCell}</td><td><button class="del" data-date="${en.date}">delete</button></td>`;
+    tr.dataset.wDate = en.date;
+    tr.innerHTML = `<td>${esc(en.date)}</td><td>${display.toFixed(1)} ${unit}</td><td>${photoCell}</td>
+      <td><div class="row-actions"><button class="edit-btn" data-w-edit="${en.date}">edit</button><button class="del" data-date="${en.date}">delete</button></div></td>`;
     body.appendChild(tr);
+  });
+  body.querySelectorAll('[data-w-edit]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const en = weightEntries.find(x => x.date === btn.dataset.wEdit);
+      if(!en) return;
+      const unit = wUnit.value;
+      const curVal = unit === 'kg' ? (en.lb/2.20462) : en.lb;
+      const tr = btn.closest('tr');
+      tr.innerHTML = `<td>${esc(en.date)}</td><td colspan="2"><div class="inline-edit" style="margin:0">
+        <input type="number" step="0.1" class="ed-w" value="${curVal.toFixed(1)}" style="width:95px">
+        <span class="macro">${unit}</span>
+        <button class="ed-save" style="padding:6px 12px">Save</button>
+        <button class="secondary ed-cancel" style="padding:6px 10px">Cancel</button>
+      </div></td><td></td>`;
+      tr.querySelector('.ed-cancel').addEventListener('click', () => renderWeightLog());
+      tr.querySelector('.ed-save').addEventListener('click', async () => {
+        const v = parseFloat(tr.querySelector('.ed-w').value);
+        if(!v || v <= 0){ toast('Enter a valid weight'); return; }
+        const lb = unit === 'kg' ? v * 2.20462 : v;
+        await api('/api/weight', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+          person: currentPerson, date: en.date, lb,
+        })});
+        toast('Weight updated');
+        await loadWeight();
+      });
+    });
   });
   body.querySelectorAll('.del').forEach(btn => {
     btn.addEventListener('click', async () => {
@@ -3162,28 +3626,36 @@ function statsBlock(points, unitConv, unitLabel){
     <div class="stat"><div class="v">${points.length}</div><div class="l">data points</div></div>`;
 }
 
-function drawLineChart(host, points, valueFn){
+function drawLineChart(host, points, valueFn, overlay){
   if(points.length === 0){ host.innerHTML = '<div class="empty">No data in this range yet.</div>'; return; }
   if(points.length === 1){ host.innerHTML = '<div class="empty">Only one data point — add more to see a trend.</div>'; return; }
   const vals = points.map(valueFn);
-  const w = 860, h = 280, padL = 50, padR = 20, padT = 20, padB = 36;
-  const minV = Math.min(...vals), maxV = Math.max(...vals);
-  const span = Math.max(maxV - minV, 1);
+  const ovVals = overlay && overlay.values && overlay.values.length === points.length ? overlay.values : null;
+  const allVals = ovVals ? vals.concat(ovVals) : vals;
+  const w = Math.max(860, Math.round(host.clientWidth || 1400)), h = 300, padL = 58, padR = 24, padT = 20, padB = 38;
+  const minV = Math.min(...allVals), maxV = Math.max(...allVals);
+  const span = Math.max(maxV - minV, 0.5);
   const yMin = minV - span*0.15, yMax = maxV + span*0.15;
+  const dec = (yMax - yMin) < 12 ? 1 : 0;
   const x = i => padL + (i/(points.length-1)) * (w-padL-padR);
   const y = v => padT + (1 - (v-yMin)/(yMax-yMin)) * (h-padT-padB);
   let gridLines = '';
   for(let i=0;i<=4;i++){
     const v = yMin + (i/4)*(yMax-yMin), yy = y(v);
-    gridLines += `<line class="gridline" x1="${padL}" x2="${w-padR}" y1="${yy}" y2="${yy}"/><text class="axis" x="${padL-8}" y="${yy+4}" text-anchor="end">${v.toFixed(0)}</text>`;
+    gridLines += `<line class="gridline" x1="${padL}" x2="${w-padR}" y1="${yy}" y2="${yy}"/><text class="axis" x="${padL-8}" y="${yy+4}" text-anchor="end">${v.toFixed(dec)}</text>`;
   }
   const pathD = vals.map((v,i) => `${i===0?'M':'L'} ${x(i)} ${y(v)}`).join(' ');
+  const ovPath = ovVals ? `<path d="${ovVals.map((v,i) => `${i===0?'M':'L'} ${x(i)} ${y(v)}`).join(' ')}" fill="none" stroke="${overlay.color || 'var(--accent2)'}" stroke-width="2.5" stroke-dasharray="6,4"/>` : '';
   const dotStep = Math.max(1, Math.ceil(points.length/20));
   let dots = '', labels = '';
   vals.forEach((v,i) => { if(i%dotStep===0 || i===vals.length-1) dots += `<circle class="point" cx="${x(i)}" cy="${y(v)}" r="3.5"/>`; });
-  const labelStep = Math.max(1, Math.ceil(points.length/7));
+  const labelStep = Math.max(1, Math.ceil(points.length / Math.max(7, Math.floor(w / 140))));
   points.forEach((p,i) => { if(i%labelStep===0 || i===points.length-1) labels += `<text class="axis" x="${x(i)}" y="${h-10}" text-anchor="middle">${p.label}</text>`; });
-  host.innerHTML = `<svg viewBox="0 0 ${w} ${h}" class="chart axis">${gridLines}<path class="line" d="${pathD}"/>${dots}${labels}</svg>`;
+  const legend = ovVals ? `<div style="display:flex; gap:16px; margin-bottom:6px; font-size:0.84rem">
+    <span style="color:var(--accent)">● ${overlay.primaryLabel || 'Daily'}</span>
+    <span style="color:${overlay.color || 'var(--accent2)'}">- - ${overlay.label || '7-day average'}</span>
+  </div>` : '';
+  host.innerHTML = `${legend}<svg viewBox="0 0 ${w} ${h}" class="chart axis">${gridLines}<path class="line" d="${pathD}"/>${ovPath}${dots}${labels}</svg>`;
 }
 
 // Two series sharing one X axis but each with its own Y scale/axis (weight
@@ -3196,7 +3668,7 @@ function drawDualLineChart(host, seriesA, seriesB){
   const hasB = seriesB && seriesB.points.length === seriesA.points.length;
   const ptsB = hasB ? seriesB.points.map(seriesB.valueFn) : [];
 
-  const w = 860, h = 280, padL = 50, padR = hasB ? 50 : 20, padT = 20, padB = 36;
+  const w = Math.max(860, Math.round(host.clientWidth || 1400)), h = 300, padL = 54, padR = hasB ? 54 : 24, padT = 20, padB = 38;
   const minA = Math.min(...ptsA), maxA = Math.max(...ptsA);
   const spanA = Math.max(maxA - minA, 1);
   const yMinA = minA - spanA*0.15, yMaxA = maxA + spanA*0.15;
@@ -3215,7 +3687,8 @@ function drawDualLineChart(host, seriesA, seriesB){
   for(let i=0;i<=4;i++){
     const vA = yMinA + (i/4)*(yMaxA-yMinA), yy = yA(vA);
     gridLines += `<line class="gridline" x1="${padL}" x2="${w-padR}" y1="${yy}" y2="${yy}"/>`;
-    gridLines += `<text class="axis" x="${padL-8}" y="${yy+4}" text-anchor="end" fill="${seriesA.color}">${vA.toFixed(0)}</text>`;
+    const decA = (yMaxA - yMinA) < 12 ? 1 : 0;
+    gridLines += `<text class="axis" x="${padL-8}" y="${yy+4}" text-anchor="end" fill="${seriesA.color}">${vA.toFixed(decA)}</text>`;
     if(hasB){
       const vB = yMinB + (i/4)*(yMaxB-yMinB);
       gridLines += `<text class="axis" x="${w-padR+8}" y="${yy+4}" text-anchor="start" fill="${seriesB.color}">${vB.toFixed(1)}</text>`;
@@ -3233,7 +3706,7 @@ function drawDualLineChart(host, seriesA, seriesB){
     ptsB.forEach((v,i) => { if(i%dotStep===0 || i===ptsB.length-1) dotsB += `<circle cx="${x(i)}" cy="${yB(v)}" r="3.5" fill="${seriesB.color}" stroke="var(--bg)" stroke-width="1.5"/>`; });
   }
 
-  const labelStep = Math.max(1, Math.ceil(seriesA.points.length/7));
+  const labelStep = Math.max(1, Math.ceil(seriesA.points.length / Math.max(7, Math.floor(w / 140))));
   let labels = '';
   seriesA.points.forEach((p,i) => { if(i%labelStep===0 || i===seriesA.points.length-1) labels += `<text class="axis" x="${x(i)}" y="${h-10}" text-anchor="middle">${p.label}</text>`; });
 
@@ -3250,12 +3723,36 @@ function drawDualLineChart(host, seriesA, seriesB){
   </svg>`;
 }
 
+function movingAvg7d(points, valueFn){
+  return points.map((p, idx) => {
+    const tEnd = p.date ? new Date(p.date + 'T00:00:00').getTime() : null;
+    let sum = 0, cnt = 0;
+    for(let j = idx; j >= 0; j--){
+      if(tEnd !== null && points[j].date){
+        const diffDays = (tEnd - new Date(points[j].date + 'T00:00:00').getTime()) / 86400000;
+        if(diffDays > 6.5) break;
+      }else if(idx - j >= 7){
+        break;
+      }
+      sum += valueFn(points[j]);
+      cnt++;
+    }
+    return cnt ? sum / cnt : valueFn(p);
+  });
+}
+
 function renderWeightChart(){
   const points = weightSeries();
   const unit = wUnit.value;
   const conv = v => unit==='kg' ? v/2.20462 : v;
   document.getElementById('wStats').innerHTML = statsBlock(points, conv, unit);
-  drawLineChart(document.getElementById('wChartHost'), points, p => conv(p.y));
+  const overlay = points.length >= 3 ? {
+    values: movingAvg7d(points, p => conv(p.y)),
+    primaryLabel: `Daily (${unit})`,
+    label: `7-day trend (${unit})`,
+    color: 'var(--accent2)',
+  } : null;
+  drawLineChart(document.getElementById('wChartHost'), points, p => conv(p.y), overlay);
   renderBMI();
 }
 
@@ -3378,9 +3875,239 @@ document.getElementById('medLogTime').value = localTimeStr();
 
 async function renderMedicalAll(){
   if(!currentPerson) return;
-  await Promise.all([loadBP(), loadMedications()]);
+  await Promise.all([loadBP(), loadGlucose(), loadMedications()]);
   await loadMedLog();
 }
+
+
+// ---- blood sugar & A1C ----
+const BG_CONTEXT_LABELS = {
+  fasting:'Fasting', before_meal:'Before meal', after_meal:'After meal (2 hr)',
+  bedtime:'Bedtime', a1c:'Lab A1C', other:'Other',
+};
+document.getElementById('bgDate').value = localDateStr();
+document.getElementById('bgTime').value = localTimeStr();
+document.getElementById('bgContext').addEventListener('change', () => {
+  const isA1c = document.getElementById('bgContext').value === 'a1c';
+  document.getElementById('bgValLabel').textContent = isA1c ? 'A1C (%)' : 'Reading (mg/dL)';
+  document.getElementById('bgValue').placeholder = isA1c ? 'e.g. 6.4' : 'e.g. 115';
+});
+
+function classifyGlucose(val, ctx){
+  if(ctx === 'a1c'){
+    if(val < 5.7) return {label:'Normal (<5.7%)', color:'var(--accent2)'};
+    if(val < 6.5) return {label:'Prediabetes range', color:'var(--warn)'};
+    if(val < 7.0) return {label:'In diabetes target (<7%)', color:'var(--accent2)'};
+    return {label:'Above target (≥7%)', color:'var(--danger)'};
+  }
+  if(val < 70) return {label:'Low (<70)', color:'var(--danger)', alert:true, sub:'Low blood sugar — check symptoms and follow your care plan'};
+  if(val >= 250) return {label:'Very high (≥250)', color:'var(--danger)', alert:true, sub:'Check with your care plan / doctor if persistent'};
+  if(ctx === 'after_meal'){
+    if(val <= 180) return {label:'In target (≤180)', color:'var(--accent2)'};
+    return {label:'Above target (>180)', color:'var(--warn)'};
+  }
+  if(val <= 130) return {label:'In target (80–130)', color:'var(--accent2)'};
+  if(val <= 180) return {label:'Elevated', color:'var(--warn)'};
+  return {label:'High', color:'var(--danger)'};
+}
+
+function bgBadgeHtml(e){
+  const isA1c = e.a1c_pct !== null && e.a1c_pct !== undefined && e.reading_mgdl === null;
+  const c = isA1c ? classifyGlucose(e.a1c_pct, 'a1c') : classifyGlucose(e.reading_mgdl, e.context);
+  return `<span style="font-weight:600; color:${c.color}">${c.alert ? '⚠ ' : '● '}${c.label}</span>`
+    + (c.sub ? `<div style="color:var(--danger); font-size:0.8rem; margin-top:2px">${c.sub}</div>` : '');
+}
+
+async function loadGlucose(){
+  glucoseEntries = await api(`/api/glucose?person=${encodeURIComponent(currentPerson)}`);
+  renderGlucoseChart();
+  renderGlucoseLog();
+}
+
+function renderGlucoseChart(){
+  const today = localDateStr();
+  const daysBack = bgRange === 'week' ? 7 : bgRange === 'month' ? 30 : 365;
+  const from = addDays(today, -daysBack);
+  const pts = glucoseEntries
+    .filter(e => e.reading_mgdl !== null && e.reading_mgdl !== undefined && e.date >= from)
+    .map(e => ({y: e.reading_mgdl, label: e.date.slice(5)}));
+  document.getElementById('bgStats').innerHTML = statsBlock(pts, v => v, 'mg/dL');
+  drawLineChart(document.getElementById('bgChartHost'), pts, p => p.y);
+}
+
+function renderGlucoseLog(){
+  const body = document.getElementById('bgLogBody');
+  body.innerHTML = '';
+  [...glucoseEntries].reverse().forEach(e => {
+    const isA1c = e.a1c_pct !== null && e.a1c_pct !== undefined && (e.reading_mgdl === null || e.reading_mgdl === undefined);
+    const valStr = isA1c ? `${Number(e.a1c_pct).toFixed(1)}%` : `${Math.round(e.reading_mgdl)} mg/dL`;
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${esc(e.date)}</td><td>${esc(e.time || '')}</td>
+      <td>${esc(BG_CONTEXT_LABELS[e.context] || e.context || '')}</td>
+      <td><strong>${valStr}</strong></td><td>${bgBadgeHtml(e)}</td><td>${esc(e.notes || '')}</td>
+      <td><div class="row-actions"><button class="edit-btn" data-bg-edit="${e.id}">edit</button><button class="del" data-bg-del="${e.id}">delete</button></div></td>`;
+    body.appendChild(tr);
+  });
+  body.querySelectorAll('[data-bg-del]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      await api(`/api/glucose?person=${encodeURIComponent(currentPerson)}&id=${btn.dataset.bgDel}`, {method:'DELETE'});
+      await loadGlucose();
+    });
+  });
+  body.querySelectorAll('[data-bg-edit]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const e = glucoseEntries.find(x => String(x.id) === btn.dataset.bgEdit);
+      if(!e) return;
+      const isA1c = e.context === 'a1c' || (e.a1c_pct !== null && e.reading_mgdl === null);
+      const curVal = isA1c ? e.a1c_pct : e.reading_mgdl;
+      const tr = btn.closest('tr');
+      tr.innerHTML = `<td colspan="7"><div class="inline-edit" style="margin:0">
+        <input type="date" class="ed-date" value="${esc(e.date)}">
+        <input type="time" class="ed-time" value="${esc(e.time || '')}">
+        <select class="ed-ctx">${Object.entries(BG_CONTEXT_LABELS).map(([k,l])=>`<option value="${k}" ${k===e.context?'selected':''}>${l}</option>`).join('')}</select>
+        <input type="number" step="0.1" class="ed-val" value="${curVal}" style="width:90px">
+        <input type="text" class="ed-notes" value="${esc(e.notes || '')}" placeholder="Notes" style="flex:1; min-width:120px">
+        <button class="ed-save" style="padding:6px 12px">Save</button>
+        <button class="secondary ed-cancel" style="padding:6px 10px">Cancel</button>
+      </div></td>`;
+      tr.querySelector('.ed-cancel').addEventListener('click', () => renderGlucoseLog());
+      tr.querySelector('.ed-save').addEventListener('click', async () => {
+        const ctx = tr.querySelector('.ed-ctx').value;
+        const val = parseFloat(tr.querySelector('.ed-val').value);
+        if(!val || val <= 0){ toast('Enter a valid reading'); return; }
+        await api('/api/glucose', {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+          person: currentPerson, id: e.id, date: tr.querySelector('.ed-date').value,
+          time: tr.querySelector('.ed-time').value, context: ctx,
+          reading_mgdl: ctx === 'a1c' ? null : val,
+          a1c_pct: ctx === 'a1c' ? val : null,
+          notes: tr.querySelector('.ed-notes').value.trim(),
+        })});
+        toast('Blood sugar updated');
+        await loadGlucose();
+      });
+    });
+  });
+}
+
+document.getElementById('bgAdd').addEventListener('click', async () => {
+  const date = document.getElementById('bgDate').value;
+  const time = document.getElementById('bgTime').value;
+  const context = document.getElementById('bgContext').value;
+  const val = parseFloat(document.getElementById('bgValue').value);
+  const notes = document.getElementById('bgNotes').value.trim();
+  if(!date || !val || val <= 0){ toast('Enter a valid reading'); return; }
+  await api('/api/glucose', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+    person: currentPerson, date, time, context,
+    reading_mgdl: context === 'a1c' ? null : val,
+    a1c_pct: context === 'a1c' ? val : null,
+    notes,
+  })});
+  document.getElementById('bgValue').value = '';
+  document.getElementById('bgNotes').value = '';
+  const c = classifyGlucose(val, context);
+  document.getElementById('bgFlagBanner').innerHTML = `<div style="margin-top:10px; padding:10px 12px; border-radius:8px; background:var(--panel2); border-left:4px solid ${c.color}">
+    <strong>${context === 'a1c' ? 'A1C ' + val.toFixed(1) + '%' : Math.round(val) + ' mg/dL'}</strong> — <span style="color:${c.color}; font-weight:600">${c.label}</span>
+    ${c.sub ? `<div style="color:var(--danger); font-size:0.84rem; margin-top:4px">${c.sub}</div>` : ''}
+  </div>`;
+  await loadGlucose();
+  toast('Blood sugar saved');
+});
+
+document.querySelectorAll('[data-bgrange]').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('[data-bgrange]').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+    bgRange = tab.dataset.bgrange;
+    renderGlucoseChart();
+  });
+});
+
+// ---- doctor visit summary ----
+function renderDoctorSheet(d){
+  const hIn = d.profile.height_in || 0;
+  const hStr = hIn ? `${Math.floor(hIn/12)}'${Math.round(hIn%12)}"` : '—';
+  const kv = (k, v) => `<div class="doc-kv"><div class="k">${k}</div><div class="v">${v}</div></div>`;
+
+  const winText = d.days >= 3650
+    ? `All available data through ${esc(d.end_date)}`
+    : `${esc(d.start_date)} to ${esc(d.end_date)} (${d.days} days)`;
+  let html = `<h2>Health Summary — ${esc(displayName(d.person))}</h2>
+    <p class="doc-sub">Window: ${winText} · Generated ${esc(localDateStr())} · Self-tracked home log (for discussion with your doctor)</p>
+    <div class="doc-grid">
+      ${kv('Age / Height', `${d.profile.age || '—'} yrs · ${hStr}`)}
+      ${kv('Conditions', esc(d.profile.conditions || 'None listed'))}
+      ${kv('Current BMI', d.weight && d.weight.bmi ? d.weight.bmi.toFixed(1) : '—')}
+    </div>`;
+
+  html += `<div class="doc-sec"><h3>Weight</h3>`;
+  if(d.weight){
+    const sgn = d.weight.delta_lb > 0 ? '+' : '';
+    html += `<div class="doc-grid">
+      ${kv('Latest', `${d.weight.latest_lb} lb (${d.weight.latest_date})`)}
+      ${kv('Period Change', `${sgn}${d.weight.delta_lb} lb (from ${d.weight.start_lb} lb)`)}
+      ${kv('Range', `${d.weight.min_lb} – ${d.weight.max_lb} lb`)}
+      ${kv('Weigh-ins', d.weight.count)}
+    </div>`;
+  } else { html += '<p class="doc-sub">No weigh-ins in this period.</p>'; }
+  html += `</div>`;
+
+  html += `<div class="doc-sec"><h3>Blood Pressure</h3>`;
+  if(d.bp){
+    html += `<div class="doc-grid">
+      ${kv('Average BP', `${d.bp.avg_sys}/${d.bp.avg_dia} mmHg`)}
+      ${kv('Latest', `${d.bp.latest.systolic}/${d.bp.latest.diastolic} (${d.bp.latest_stage})`)}
+      ${kv('Sys / Dia Range', `${d.bp.min_sys}–${d.bp.max_sys} / ${d.bp.min_dia}–${d.bp.max_dia}`)}
+      ${kv('Avg Pulse / Readings', `${d.bp.avg_pulse ? d.bp.avg_pulse + ' bpm' : '—'} · ${d.bp.count} readings`)}
+    </div>`;
+    if(d.bp.recent && d.bp.recent.length){
+      html += `<table><thead><tr><th>Date</th><th>Time</th><th>BP</th><th>Pulse</th><th>Notes</th></tr></thead><tbody>`
+        + d.bp.recent.map(r => `<tr><td>${esc(r.date)}</td><td>${esc(r.time||'')}</td><td>${r.systolic}/${r.diastolic}</td><td>${r.pulse||''}</td><td>${esc(r.notes||'')}</td></tr>`).join('')
+        + `</tbody></table>`;
+    }
+  } else { html += '<p class="doc-sub">No blood pressure readings in this period.</p>'; }
+  html += `</div>`;
+
+  html += `<div class="doc-sec"><h3>Blood Sugar &amp; A1C</h3>`;
+  if(d.glucose){
+    html += `<div class="doc-grid">
+      ${kv('Overall Avg', d.glucose.avg_mgdl ? `${d.glucose.avg_mgdl} mg/dL (${d.glucose.count})` : '—')}
+      ${kv('Fasting Avg', d.glucose.fasting_avg ? `${d.glucose.fasting_avg} mg/dL` : '—')}
+      ${kv('After-Meal Avg', d.glucose.after_meal_avg ? `${d.glucose.after_meal_avg} mg/dL` : '—')}
+      ${kv('Latest A1C', d.glucose.latest_a1c ? `${Number(d.glucose.latest_a1c.a1c_pct).toFixed(1)}% (${d.glucose.latest_a1c.date})` : '—')}
+    </div>`;
+  } else { html += '<p class="doc-sub">No blood sugar or A1C readings logged in this period.</p>'; }
+  html += `</div>`;
+
+  html += `<div class="doc-sec"><h3>Medications</h3>`;
+  if(d.medications && d.medications.length){
+    html += `<table><thead><tr><th>Medication</th><th>Dosage</th><th>Schedule</th></tr></thead><tbody>`
+      + d.medications.map(m => `<tr><td>${esc(m.name)}</td><td>${esc(m.dosage||'')}</td><td>${esc(m.schedule||'')}</td></tr>`).join('')
+      + `</tbody></table>`;
+  }
+  html += `<p class="doc-sub" style="margin-top:8px">Doses logged in period: <strong>${d.medication_adherence.doses_logged}</strong> across <strong>${d.medication_adherence.days_logged}</strong> days.</p></div>`;
+
+  html += `<div class="doc-sec"><h3>Exercise, Sleep &amp; Nutrition</h3><div class="doc-grid">
+    ${kv('Workouts', d.exercise ? `${d.exercise.active_days} active days · ${d.exercise.total_min} min · ${d.exercise.total_kcal} kcal` : 'None logged')}
+    ${kv('Sleep Avg', d.sleep ? `${d.sleep.avg_hours} hrs/night (${d.sleep.count} nights)` : 'None logged')}
+    ${kv('Nutrition Avg', d.nutrition ? `${d.nutrition.avg_cal} kcal · P${d.nutrition.avg_pro}g C${d.nutrition.avg_carb}g · Na ${d.nutrition.avg_sodium}mg (${d.nutrition.days_logged}d)` : 'None logged')}
+  </div></div>`;
+
+  document.getElementById('docSheet').innerHTML = html;
+}
+
+document.getElementById('docSummaryBtn').addEventListener('click', async () => {
+  if(!currentPerson) return;
+  const days = document.getElementById('docSummaryDays').value;
+  try{
+    const data = await api(`/api/doctor-summary?person=${encodeURIComponent(currentPerson)}&days=${days}&client_date=${localDateStr()}`);
+    renderDoctorSheet(data);
+    document.getElementById('docModal').classList.remove('hidden');
+  }catch(err){ toast('Could not build summary: ' + err.message); }
+});
+document.getElementById('docCloseBtn').addEventListener('click', () => {
+  document.getElementById('docModal').classList.add('hidden');
+});
+document.getElementById('docPrintBtn').addEventListener('click', () => window.print());
 
 // ---- blood pressure ----
 // Standard AHA blood-pressure ranges. Guidance only, not a diagnosis --
@@ -3449,11 +4176,43 @@ function renderBPLog(){
   body.innerHTML = '';
   [...bpEntries].reverse().forEach(e => {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${e.date}</td><td>${e.time || ''}</td>
+    tr.innerHTML = `<td>${esc(e.date)}</td><td>${esc(e.time || '')}</td>
       <td>${e.systolic}/${e.diastolic}</td><td>${bpBadgeHtml(e.systolic, e.diastolic)}</td>
-      <td>${e.pulse || ''}</td><td>${e.notes || ''}</td>
-      <td><button class="del" data-id="${e.id}">delete</button></td>`;
+      <td>${e.pulse || ''}</td><td>${esc(e.notes || '')}</td>
+      <td><div class="row-actions"><button class="edit-btn" data-bp-edit="${e.id}">edit</button><button class="del" data-id="${e.id}">delete</button></div></td>`;
     body.appendChild(tr);
+  });
+  body.querySelectorAll('[data-bp-edit]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const e = bpEntries.find(x => String(x.id) === btn.dataset.bpEdit);
+      if(!e) return;
+      const tr = btn.closest('tr');
+      tr.innerHTML = `<td colspan="7"><div class="inline-edit" style="margin:0">
+        <input type="date" class="ed-date" value="${esc(e.date)}">
+        <input type="time" class="ed-time" value="${esc(e.time || '')}">
+        <input type="number" class="ed-sys" value="${e.systolic}" style="width:74px" placeholder="Sys">
+        <span>/</span>
+        <input type="number" class="ed-dia" value="${e.diastolic}" style="width:74px" placeholder="Dia">
+        <input type="number" class="ed-pul" value="${e.pulse || ''}" style="width:70px" placeholder="Pulse">
+        <input type="text" class="ed-notes" value="${esc(e.notes || '')}" placeholder="Notes" style="flex:1; min-width:120px">
+        <button class="ed-save" style="padding:6px 12px">Save</button>
+        <button class="secondary ed-cancel" style="padding:6px 10px">Cancel</button>
+      </div></td>`;
+      tr.querySelector('.ed-cancel').addEventListener('click', () => renderBPLog());
+      tr.querySelector('.ed-save').addEventListener('click', async () => {
+        const sys = parseInt(tr.querySelector('.ed-sys').value, 10);
+        const dia = parseInt(tr.querySelector('.ed-dia').value, 10);
+        const pul = tr.querySelector('.ed-pul').value;
+        if(!sys || !dia){ toast('Enter systolic and diastolic'); return; }
+        await api('/api/bp', {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+          person: currentPerson, id: e.id, date: tr.querySelector('.ed-date').value,
+          time: tr.querySelector('.ed-time').value, systolic: sys, diastolic: dia,
+          pulse: pul ? parseInt(pul, 10) : null, notes: tr.querySelector('.ed-notes').value.trim(),
+        })});
+        toast('BP reading updated');
+        await loadBP();
+      });
+    });
   });
   body.querySelectorAll('.del').forEach(btn => {
     btn.addEventListener('click', async () => {
@@ -3516,7 +4275,7 @@ function renderMedList(){
 function populateMedLogSelect(){
   const sel = document.getElementById('medLogSelect');
   const prev = sel.value;
-  sel.innerHTML = medications.map(m => `<option value="${m.id}">${m.name}${m.dosage ? ' ('+m.dosage+')' : ''}</option>`).join('')
+  sel.innerHTML = medications.map(m => `<option value="${m.id}">${esc(m.name)}${m.dosage ? ' ('+esc(m.dosage)+')' : ''}</option>`).join('')
     + '<option value="__other__">Other / not listed</option>';
   sel.value = [...sel.options].some(o => o.value === prev) ? prev : (medications[0] ? String(medications[0].id) : '__other__');
   toggleMedLogOther();
@@ -3552,7 +4311,7 @@ function renderMedLogTable(){
   body.innerHTML = '';
   [...medLogEntries].reverse().forEach(e => {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td>${e.date}</td><td>${e.time}</td>
+    tr.innerHTML = `<td>${esc(e.date)}</td><td>${esc(e.time)}</td>
       <td>${e.name}${e.dosage ? ' <span class="meta">('+e.dosage+')</span>' : ''}</td>
       <td>${e.notes || ''}</td>
       <td><button class="del" data-id="${e.id}">delete</button></td>`;
@@ -3660,10 +4419,40 @@ function renderSleepLog(){
   [...sleepEntries].reverse().forEach(e => {
     const tr = document.createElement('tr');
     const quality = e.quality ? e.quality.charAt(0).toUpperCase() + e.quality.slice(1) : '';
-    tr.innerHTML = `<td>${e.date}</td><td>${e.bedtime || ''}</td><td>${e.wake_time || ''}</td>
-      <td>${e.duration_hours.toFixed(1)}h</td><td>${quality}</td><td>${e.notes || ''}</td>
-      <td><button class="del" data-id="${e.id}">delete</button></td>`;
+    tr.innerHTML = `<td>${esc(e.date)}</td><td>${esc(e.bedtime || '')}</td><td>${esc(e.wake_time || '')}</td>
+      <td>${e.duration_hours.toFixed(1)}h</td><td>${quality}</td><td>${esc(e.notes || '')}</td>
+      <td><div class="row-actions"><button class="edit-btn" data-sleep-edit="${e.id}">edit</button><button class="del" data-id="${e.id}">delete</button></div></td>`;
     body.appendChild(tr);
+  });
+  body.querySelectorAll('[data-sleep-edit]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const e = sleepEntries.find(x => String(x.id) === btn.dataset.sleepEdit);
+      if(!e) return;
+      const tr = btn.closest('tr');
+      const quals = ['','poor','fair','good','great'];
+      tr.innerHTML = `<td colspan="7"><div class="inline-edit" style="margin:0">
+        <input type="date" class="ed-date" value="${esc(e.date)}">
+        <input type="time" class="ed-bed" value="${esc(e.bedtime || '')}">
+        <input type="time" class="ed-wake" value="${esc(e.wake_time || '')}">
+        <select class="ed-qual">${quals.map(q => `<option value="${q}" ${q===(e.quality||'')?'selected':''}>${q ? q.charAt(0).toUpperCase()+q.slice(1) : 'Quality'}</option>`).join('')}</select>
+        <input type="text" class="ed-notes" value="${esc(e.notes || '')}" placeholder="Notes" style="flex:1; min-width:120px">
+        <button class="ed-save" style="padding:6px 12px">Save</button>
+        <button class="secondary ed-cancel" style="padding:6px 10px">Cancel</button>
+      </div></td>`;
+      tr.querySelector('.ed-cancel').addEventListener('click', () => renderSleepLog());
+      tr.querySelector('.ed-save').addEventListener('click', async () => {
+        const bed = tr.querySelector('.ed-bed').value;
+        const wake = tr.querySelector('.ed-wake').value;
+        const dur = (bed && wake) ? sleepDurationHours(bed, wake) : e.duration_hours;
+        await api('/api/sleep', {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+          person: currentPerson, id: e.id, date: tr.querySelector('.ed-date').value,
+          bedtime: bed, wake_time: wake, duration_hours: dur,
+          quality: tr.querySelector('.ed-qual').value, notes: tr.querySelector('.ed-notes').value.trim(),
+        })});
+        toast('Sleep entry updated');
+        await loadSleep();
+      });
+    });
   });
   body.querySelectorAll('.del').forEach(btn => {
     btn.addEventListener('click', async () => {
@@ -3698,7 +4487,7 @@ let coachState = null;
 let coachBusy = false;
 const COACH_MEALS = ['breakfast','lunch','dinner','snack'];
 
-function coachEsc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function coachPost(path, body){
   return api(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({person: currentPerson}, body))});
 }
@@ -3708,7 +4497,7 @@ async function renderCoach(){
   try{
     coachState = await api('/api/coach?person=' + encodeURIComponent(currentPerson));
   }catch(err){
-    document.getElementById('coachMessages').innerHTML = '<div class="empty">Couldn\'t load the coach: ' + coachEsc(err.message) + '</div>';
+    document.getElementById('coachMessages').innerHTML = '<div class="empty">Couldn\'t load the coach: ' + esc(err.message) + '</div>';
     return;
   }
   drawCoach();
@@ -3739,22 +4528,23 @@ function drawCoach(thinkingText){
     parts.push('<div class="empty">Meet your coach. Before giving any advice, it runs an intake like a dietitian with a new client: your goals, health, a typical day of eating, drinks, snacking, schedule, activity and what you\'ve tried before. Then it works out your daily targets for you to approve.</div>');
   }
   st.messages.forEach(m => {
-    if(m.kind === 'log_proposal' || m.kind === 'targets'){
-      if(m.text) parts.push(`<div class="chat-msg assistant">${coachEsc(m.text)}</div>`);
-      parts.push(m.kind === 'targets' ? coachTargetsCard(m) : coachLogCard(m));
+    if(m.kind === 'log_proposal' || m.kind === 'exercise_proposal' || m.kind === 'targets'){
+      if(m.text) parts.push(`<div class="chat-msg assistant">${esc(m.text)}</div>`);
+      parts.push(m.kind === 'targets' ? coachTargetsCard(m) : m.kind === 'exercise_proposal' ? coachExerciseCard(m) : coachLogCard(m));
       return;
     }
     if(!m.text || /^\(.*\)$/.test(m.text.trim()) && m.role === 'user') return; // internal nudges
     if(m.kind === 'checkin'){
-      parts.push(`<div class="chat-msg assistant checkin"><span class="tag">${m.payload && m.payload.kind === 'weekly' ? 'Weekly check-in' : 'Check-in'}</span>${coachEsc(m.text)}</div>`);
+      parts.push(`<div class="chat-msg assistant checkin"><span class="tag">${m.payload && m.payload.kind === 'weekly' ? 'Weekly check-in' : 'Check-in'}</span>${esc(m.text)}</div>`);
     } else {
       const img = m.payload && m.payload.image ? `<img class="coach-thumb" src="${coachPhotoUrl(m.payload.image)}" alt="label photo" onclick="window.open(this.src)">` : '';
-      parts.push(`<div class="chat-msg ${m.role === 'user' ? 'user' : 'assistant'}">${coachEsc(m.text)}${img}</div>`);
+      parts.push(`<div class="chat-msg ${m.role === 'user' ? 'user' : 'assistant'}">${esc(m.text)}${img}</div>`);
     }
   });
-  if(thinkingText) parts.push(`<div class="chat-msg assistant thinking">${coachEsc(thinkingText)}</div>`);
+  if(thinkingText) parts.push(`<div class="chat-msg assistant thinking">${esc(thinkingText)}</div>`);
   host.innerHTML = parts.join('');
   host.querySelectorAll('[data-coach-log]').forEach(el => wireCoachLogCard(el));
+  host.querySelectorAll('[data-coach-ex]').forEach(el => wireCoachExerciseCard(el));
   host.querySelectorAll('[data-coach-apply]').forEach(b => b.addEventListener('click', () => coachApplyTargets(+b.dataset.coachApply)));
   host.querySelectorAll('[data-coach-dismiss]').forEach(b => b.addEventListener('click', () => coachDismiss(+b.dataset.coachDismiss)));
   host.scrollTop = host.scrollHeight;
@@ -3763,7 +4553,7 @@ function drawCoach(thinkingText){
 function coachPhotoUrl(file){ return `/api/coach/photo?person=${encodeURIComponent(currentPerson)}&file=${encodeURIComponent(file)}`; }
 function coachChecksHtml(p){
   if(!p.checks || !p.checks.length) return '';
-  return '<ul class="coach-checks">' + p.checks.map(c => `<li class="${coachEsc(c[0])}">${coachEsc(c[1])}</li>`).join('') + '</ul>';
+  return '<ul class="coach-checks">' + p.checks.map(c => `<li class="${esc(c[0])}">${esc(c[1])}</li>`).join('') + '</ul>';
 }
 
 function coachItemKcal(it, servings){ return Math.round((it.calories || 0) * servings); }
@@ -3773,27 +4563,27 @@ function coachLogCard(m){
   const pending = p.status === 'pending';
   if(!pending){
     const label = p.status === 'logged' ? `✓ Logged to ${p.meal} (${p.date})` : 'Dismissed';
-    return `<div class="coach-cardbox done"><div class="cb-title">${coachEsc(items.map(i => i.name).join(', '))}</div>${coachChecksHtml(p)}<div class="coach-status">${label}</div></div>`;
+    return `<div class="coach-cardbox done"><div class="cb-title">${esc(items.map(i => i.name).join(', '))}</div>${coachChecksHtml(p)}<div class="coach-status">${label}</div></div>`;
   }
   const rows = items.map((it, i) => {
     const sv = it.servings_logged || 1;
     return `<div class="coach-item">
       <input type="checkbox" data-i="${i}" checked>
-      <div>${coachEsc(it.name)}${it.brand ? ' <span class="meta">(' + coachEsc(it.brand) + ')</span>' : ''}
-        <div class="meta">${coachEsc(it.portion_note || '')} · per ${coachEsc(it.serving_qty)} ${coachEsc(it.serving_unit)}: ${Math.round(it.calories || 0)} kcal</div></div>
+      <div>${esc(it.name)}${it.brand ? ' <span class="meta">(' + esc(it.brand) + ')</span>' : ''}
+        <div class="meta">${esc(it.portion_note || '')} · per ${esc(it.serving_qty)} ${esc(it.serving_unit)}: ${Math.round(it.calories || 0)} kcal</div></div>
       <input type="number" step="0.25" min="0" value="${sv}" data-sv="${i}" title="Servings">
       <div class="kcal" data-kc="${i}">${coachItemKcal(it, sv)} kcal</div>
     </div>`;
   }).join('');
   const unresolved = (p.unresolved || []).length
-    ? `<div class="meta" style="margin-top:6px; color:var(--warn)">Couldn't find: ${coachEsc(p.unresolved.join(', '))}. Add it from the Today tab.</div>` : '';
+    ? `<div class="meta" style="margin-top:6px; color:var(--warn)">Couldn't find: ${esc(p.unresolved.join(', '))}. Add it from the Today tab.</div>` : '';
   return `<div class="coach-cardbox" data-coach-log="${m.id}">
     <div class="cb-title">${p.label ? 'Label check' : 'Log this?'}</div>
     ${coachChecksHtml(p)}
     ${rows}${unresolved}
     <div class="coach-card-row">
       <select data-meal>${COACH_MEALS.map(x => `<option value="${x}" ${x === p.meal ? 'selected' : ''}>${x[0].toUpperCase() + x.slice(1)}</option>`).join('')}</select>
-      <input type="date" data-date value="${coachEsc(p.date)}">
+      <input type="date" data-date value="${esc(p.date)}">
       <span class="coach-total" data-total></span>
     </div>
     <div class="coach-card-row">
@@ -3836,10 +4626,75 @@ function wireCoachLogCard(el){
   });
 }
 
+
+function coachExerciseCard(m){
+  const p = m.payload || {}, items = p.items || [];
+  const pending = p.status === 'pending';
+  if(!pending){
+    const label = p.status === 'logged' ? `✓ Workout logged (${p.date})` : 'Dismissed';
+    return `<div class="coach-cardbox done"><div class="cb-title">${esc(items.map(i => i.activity).join(', '))}</div><div class="coach-status">${label}</div></div>`;
+  }
+  const rows = items.map((it, i) => `
+    <div class="coach-item">
+      <input type="checkbox" data-i="${i}" checked>
+      <div>${esc(it.activity)}<div class="meta">Minutes</div></div>
+      <input type="number" step="1" min="1" value="${it.duration_min || 5}" data-dur="${i}" title="Minutes">
+      <div class="kcal" data-ekc="${i}">${Math.round(it.calories_burned || 0)} kcal</div>
+    </div>`).join('');
+  return `<div class="coach-cardbox" data-coach-ex="${m.id}">
+    <div class="cb-title">Log this workout?</div>
+    ${rows}
+    <div class="coach-card-row">
+      <input type="date" data-date value="${esc(p.date)}">
+      <span class="coach-total" data-total></span>
+    </div>
+    <div class="coach-card-row">
+      <button data-do-ex-log>Log workout</button>
+      <button class="secondary" data-coach-dismiss="${m.id}">Not now</button>
+    </div>
+  </div>`;
+}
+
+function wireCoachExerciseCard(el){
+  const id = +el.dataset.coachEx;
+  const msg = coachState.messages.find(m => m.id === id);
+  const p = (msg && msg.payload) || {};
+  const items = p.items || [];
+  const wKg = (p.weight_lb || 220) * 0.453592;
+  const recalc = () => {
+    let total = 0;
+    items.forEach((it, i) => {
+      const dur = parseFloat(el.querySelector(`[data-dur="${i}"]`).value) || 0;
+      const kcal = Math.round(((it.met || 5.0) * 3.5 * wKg / 200) * dur);
+      el.querySelector(`[data-ekc="${i}"]`).textContent = kcal + ' kcal';
+      if(el.querySelector(`input[type=checkbox][data-i="${i}"]`).checked) total += kcal;
+    });
+    el.querySelector('[data-total]').textContent = 'Total ' + total + ' kcal';
+  };
+  el.querySelectorAll('input').forEach(inp => inp.addEventListener('input', recalc));
+  recalc();
+  el.querySelector('[data-do-ex-log]').addEventListener('click', async (ev) => {
+    const include = [], durations = {};
+    items.forEach((it, i) => {
+      if(el.querySelector(`input[type=checkbox][data-i="${i}"]`).checked) include.push(i);
+      durations[i] = parseFloat(el.querySelector(`[data-dur="${i}"]`).value) || 0;
+    });
+    if(!include.length){ toast('Nothing selected'); return; }
+    ev.target.disabled = true;
+    try{
+      await coachPost('/api/coach/log-exercise', {message_id: id, include, durations,
+        date: el.querySelector('[data-date]').value});
+      toast('Workout logged');
+      await renderCoach();
+      refreshToday();
+    }catch(err){ toast(err.message); ev.target.disabled = false; }
+  });
+}
+
 function coachTargetsCard(m){
   const p = m.payload || {}, old = p.old || {};
   const row = (label, key, unit) => `<div>${label}</div><div class="old">${old[key] ? Math.round(old[key]) + unit : '—'}</div><div class="new">${Math.round(p[key])}${unit}</div>`;
-  const why = (p.why || []).map(w => `<li>${coachEsc(w)}</li>`).join('');
+  const why = (p.why || []).map(w => `<li>${esc(w)}</li>`).join('');
   const done = p.status !== 'pending';
   return `<div class="coach-cardbox ${done ? 'done' : ''}">
     <div class="cb-title">Your new daily targets</div>
