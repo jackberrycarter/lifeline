@@ -273,6 +273,216 @@
     .doc-sheet table{font-size:0.82rem; margin-top:4px}
     .doc-sheet th, .doc-sheet td{padding:3.5px 6px}
   }
+  /* ---- week nutrition overview ---- */
+  .week-nav-bar{display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap}
+  .week-nav-controls{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+  .week-range-label{font-size:1.22rem; font-weight:700; min-width:250px; text-align:center}
+  .week-summary-strip{
+    display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr));
+    gap:12px; margin-top:16px;
+  }
+  .week-sum-tile{
+    background:var(--panel2); border:1px solid var(--border); border-radius:12px;
+    padding:12px 14px;
+  }
+  .week-sum-tile .wl{font-size:0.78rem; color:var(--muted); text-transform:uppercase; letter-spacing:.03em}
+  .week-sum-tile .wv{font-size:1.25rem; font-weight:700; margin-top:4px; line-height:1.2}
+  .week-sum-tile .ws{font-size:0.84rem; color:var(--muted); margin-top:3px}
+  .week-days-grid{
+    display:grid; grid-template-columns:repeat(7, minmax(0, 1fr));
+    gap:12px; margin-bottom:16px;
+  }
+  @media (max-width: 1420px){
+    .week-days-grid{grid-template-columns:repeat(auto-fit, minmax(220px, 1fr))}
+  }
+  .week-day-card{
+    background:var(--panel); border:1px solid var(--border); border-radius:14px;
+    padding:14px; cursor:pointer; display:flex; flex-direction:column; gap:10px;
+    transition:border-color .15s ease, transform .15s ease, background .15s ease;
+  }
+  .week-day-card:hover{border-color:var(--accent); transform:translateY(-2px); background:var(--panel2)}
+  .week-day-card.is-today{border-color:var(--accent); box-shadow:0 0 0 1px rgba(94,176,255,0.35)}
+  .week-day-head{display:flex; justify-content:space-between; align-items:flex-start; gap:6px}
+  .week-day-name{font-size:1.08rem; font-weight:700; line-height:1.15}
+  .week-day-date{font-size:0.86rem; color:var(--muted); margin-top:2px}
+  .week-today-pill{
+    background:var(--accent); color:#0b1520; font-size:0.72rem; font-weight:800;
+    padding:2px 8px; border-radius:999px; letter-spacing:.03em; flex:0 0 auto;
+  }
+  .week-cal-block{padding-bottom:8px; border-bottom:1px solid var(--border)}
+  .week-cal-num{font-size:1.3rem; font-weight:800; line-height:1.15}
+  .week-cal-goal{font-size:0.84rem; color:var(--muted); font-weight:500}
+  .week-mini-bar{background:var(--panel2); border-radius:999px; height:7px; overflow:hidden; margin-top:5px}
+  .week-day-card:hover .week-mini-bar{background:var(--bg)}
+  .week-mini-fill{height:100%; background:var(--accent); border-radius:999px}
+  .week-mini-fill.over{background:var(--warn)}
+  .week-mini-fill.good{background:var(--accent2)}
+  .week-metrics{display:flex; flex-direction:column; gap:7px}
+  .week-mrow-top{display:flex; justify-content:space-between; align-items:baseline; gap:6px; font-size:0.88rem}
+  .week-mrow-top .ml{color:var(--muted)}
+  .week-mrow-top .mv{font-weight:600; text-align:right}
+  .week-day-extras{
+    display:flex; flex-direction:column; gap:4px; padding-top:8px;
+    border-top:1px solid var(--border); font-size:0.86rem; color:var(--muted);
+  }
+  .week-day-extras strong{color:var(--text)}
+  .week-day-foot{
+    margin-top:auto; padding-top:4px; display:flex; justify-content:space-between;
+    align-items:center; font-size:0.84rem;
+  }
+  .week-day-foot .wk-items{color:var(--muted)}
+  .week-day-foot .wk-open{color:var(--accent); font-weight:700}
+  .week-day-empty-msg{
+    color:var(--muted); font-size:0.9rem; padding:18px 0; text-align:center; opacity:0.75;
+  }
+  .week-table-wrap{overflow-x:auto; margin-top:10px}
+  table.week-table{width:100%; border-collapse:collapse; font-size:0.95rem}
+  table.week-table th, table.week-table td{
+    padding:10px 10px; border-bottom:1px solid var(--border);
+    text-align:right; white-space:nowrap;
+  }
+  table.week-table th:first-child, table.week-table td:first-child{
+    text-align:left; position:sticky; left:0; background:var(--panel);
+    z-index:2; min-width:160px; font-weight:600;
+  }
+  table.week-table thead th{
+    font-size:0.84rem; color:var(--muted); text-transform:none;
+    letter-spacing:0; vertical-align:bottom;
+  }
+  table.week-table th.wk-day-th{
+    cursor:pointer; border-radius:8px 8px 0 0; transition:background .15s, color .15s;
+  }
+  table.week-table th.wk-day-th:hover{background:var(--panel2); color:var(--accent)}
+  table.week-table th.wk-day-th .wk-th-dow{font-size:0.94rem; font-weight:700; color:var(--text)}
+  table.week-table th.wk-day-th:hover .wk-th-dow{color:var(--accent)}
+  table.week-table th.wk-day-th .wk-th-dt{font-size:0.8rem; color:var(--muted); font-weight:500}
+  table.week-table td.wk-day-td{cursor:pointer; transition:background .12s}
+  table.week-table tbody tr:hover td{background:rgba(255,255,255,0.03)}
+  table.week-table tbody tr:hover td:first-child{background:var(--panel2)}
+  table.week-table td.wk-day-td:hover{background:rgba(94,176,255,0.14) !important}
+  table.week-table .wk-col-today{background:rgba(94,176,255,0.08)}
+  table.week-table th.wk-col-today .wk-th-dow{color:var(--accent)}
+  table.week-table .wk-col-total, table.week-table .wk-col-avg{
+    font-weight:700; border-left:1px solid var(--border);
+  }
+  table.week-table tr.wk-sec-row td{
+    background:var(--panel2) !important; color:var(--muted); font-size:0.8rem;
+    font-weight:700; text-transform:uppercase; letter-spacing:.05em;
+    text-align:left; padding:8px 10px;
+  }
+  .wk-val-over{color:var(--warn); font-weight:700}
+  .wk-val-good{color:var(--accent2); font-weight:600}
+  .wk-val-empty{color:var(--muted); opacity:0.5}
+
+  /* ---- Lifeline First-Run Setup Wizard ---- */
+  .wiz-backdrop{
+    position:fixed; inset:0; z-index:3000;
+    background:rgba(7,10,16,.80); backdrop-filter:blur(6px);
+    display:flex; align-items:center; justify-content:center; padding:18px;
+  }
+  .wiz-backdrop.hidden{display:none}
+  .wiz-modal{
+    width:min(820px, 100%); max-height:92vh;
+    background:var(--panel); border:1.5px solid var(--border); border-radius:16px;
+    box-shadow:0 24px 64px rgba(0,0,0,.6);
+    display:flex; flex-direction:column; overflow:hidden;
+    font-size:16px;
+  }
+  .wiz-hd{
+    padding:18px 24px 14px; background:var(--bg); border-bottom:1px solid var(--border);
+    flex:0 0 auto;
+  }
+  .wiz-top{display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px}
+  .wiz-title-row{display:flex; align-items:center; gap:10px}
+  .wiz-logo{font-size:1.35rem; font-weight:800; letter-spacing:.02em}
+  .wiz-pill-tag{
+    font-size:0.78rem; font-weight:700; text-transform:uppercase; letter-spacing:.06em;
+    padding:3px 10px; border-radius:999px;
+    background:rgba(94,176,255,.16); color:var(--accent); border:1px solid rgba(94,176,255,.4);
+  }
+  .wiz-steps{display:grid; grid-template-columns:repeat(5, 1fr); gap:8px}
+  .wiz-st{
+    display:flex; align-items:center; gap:7px; padding:8px 10px; border-radius:9px;
+    background:var(--panel); border:1px solid var(--border); color:var(--muted);
+    font-size:0.84rem; font-weight:700; cursor:pointer; text-align:left;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .wiz-st .wn{
+    width:22px; height:22px; border-radius:50%; flex:0 0 auto;
+    display:inline-flex; align-items:center; justify-content:center;
+    background:var(--panel2); font-size:0.78rem; font-weight:800;
+  }
+  .wiz-st.on{border-color:var(--accent); background:rgba(94,176,255,.15); color:var(--text)}
+  .wiz-st.on .wn{background:var(--accent); color:#0b1520}
+  .wiz-st.done{border-color:rgba(127,224,176,.45); color:var(--text)}
+  .wiz-st.done .wn{background:var(--accent2); color:#072315}
+
+  .wiz-body{padding:22px 24px; overflow-y:auto; flex:1 1 auto; display:flex; flex-direction:column; gap:18px}
+  .wiz-h2{margin:0; font-size:1.5rem; font-weight:800; line-height:1.2}
+  .wiz-lead{margin:4px 0 0; color:var(--muted); font-size:0.98rem; line-height:1.5}
+  .wiz-sec{display:flex; flex-direction:column; gap:10px}
+  .wiz-sec-h{font-size:0.82rem; font-weight:800; text-transform:uppercase; letter-spacing:.07em; color:var(--muted)}
+  .wiz-grid2{display:grid; grid-template-columns:1fr 1fr; gap:12px}
+  .wiz-grid3{display:grid; grid-template-columns:repeat(3, 1fr); gap:10px}
+  .wiz-grid4{display:grid; grid-template-columns:repeat(2, 1fr); gap:10px}
+  .wiz-choice{
+    padding:13px 14px; border-radius:11px; border:1.5px solid var(--border);
+    background:var(--bg); color:var(--text); text-align:left; cursor:pointer;
+    display:flex; flex-direction:column; gap:3px;
+  }
+  .wiz-choice:hover{border-color:rgba(94,176,255,.6)}
+  .wiz-choice.on{border-color:var(--accent); background:rgba(94,176,255,.15)}
+  .wiz-choice b{font-size:1rem}
+  .wiz-choice span{font-size:0.86rem; color:var(--muted); font-weight:400; line-height:1.35}
+  .wiz-toggle-card{
+    display:flex; align-items:flex-start; gap:12px; padding:13px 14px; border-radius:11px;
+    border:1.5px solid var(--border); background:var(--bg); cursor:pointer;
+  }
+  .wiz-toggle-card.on{border-color:var(--accent2); background:rgba(127,224,176,.10)}
+  .wiz-toggle-card input{width:20px; height:20px; accent-color:var(--accent2); margin-top:2px; flex:0 0 auto}
+  .wiz-toggle-card b{display:block; font-size:0.98rem}
+  .wiz-toggle-card span{display:block; font-size:0.86rem; color:var(--muted); margin-top:2px; line-height:1.35}
+  .wiz-note{
+    padding:12px 14px; border-radius:10px; font-size:0.93rem; line-height:1.45;
+    background:rgba(94,176,255,.12); border:1px solid rgba(94,176,255,.35); color:var(--text);
+  }
+  .wiz-note.ok{background:rgba(127,224,176,.13); border-color:rgba(127,224,176,.45)}
+  .wiz-note.err{background:rgba(255,107,107,.13); border-color:rgba(255,107,107,.45)}
+  .wiz-int-card{
+    padding:14px 16px; border-radius:12px; border:1px solid var(--border); background:var(--bg);
+    display:flex; flex-direction:column; gap:10px;
+  }
+  .wiz-int-head{display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap}
+  .wiz-int-head b{font-size:1.02rem}
+  .wiz-badge-ok{
+    font-size:0.78rem; font-weight:700; padding:3px 9px; border-radius:999px;
+    background:rgba(127,224,176,.18); color:var(--accent2); border:1px solid rgba(127,224,176,.45);
+  }
+  .wiz-sum-grid{display:grid; grid-template-columns:1fr 1fr; gap:10px}
+  .wiz-sum-box{padding:12px 14px; border-radius:10px; background:var(--bg); border:1px solid var(--border)}
+  .wiz-sum-box .sk{font-size:0.76rem; font-weight:800; text-transform:uppercase; letter-spacing:.06em; color:var(--muted)}
+  .wiz-sum-box .sv{font-size:1.04rem; font-weight:700; margin-top:4px; line-height:1.35}
+  .wiz-ft{
+    padding:14px 24px; background:var(--bg); border-top:1px solid var(--border);
+    display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+    flex:0 0 auto;
+  }
+  .wiz-ft-l, .wiz-ft-r{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+  .wiz-nudge{display:flex; align-items:center; gap:6px}
+  .wiz-nudge button{padding:8px 11px; font-size:0.9rem}
+  .wiz-done-box{text-align:center; padding:18px 8px; display:flex; flex-direction:column; align-items:center; gap:14px}
+  .wiz-done-icon{font-size:3rem; line-height:1}
+  .wiz-done-acts{display:flex; gap:10px; flex-wrap:wrap; justify-content:center; margin-top:6px}
+  .wiz-done-acts button{padding:12px 20px; font-size:1rem}
+  .person-row .wiz-open-btn{margin-left:auto; padding:7px 13px; font-size:0.86rem}
+  @media (max-width: 720px){
+    .wiz-backdrop{padding:8px}
+    .wiz-hd, .wiz-body, .wiz-ft{padding-left:14px; padding-right:14px}
+    .wiz-steps{gap:4px}
+    .wiz-st span.wl{display:none}
+    .wiz-st{justify-content:center; padding:7px 4px}
+    .wiz-grid2, .wiz-grid3, .wiz-grid4, .wiz-sum-grid{grid-template-columns:1fr}
+  }
 </style>
 <link rel="stylesheet" href="/workout-guide.css">
 </head>
@@ -288,12 +498,14 @@
       <button id="newPersonConfirm" class="secondary">Create</button>
       <button id="newPersonCancel" class="secondary">Cancel</button>
     </div>
+    <button id="openSetupWizardBtn" class="secondary wiz-open-btn" title="Open the guided Setup Wizard for profile, targets, and optional integrations">Setup Wizard</button>
   </div>
 
   <div class="navtabs">
     <div class="navtab active" data-view="home">Home</div>
     <div class="navtab" data-view="coach">Coach</div>
     <div class="navtab" data-view="today">Today</div>
+    <div class="navtab" data-view="week">Week</div>
     <div class="navtab" data-view="plan">Plan</div>
     <div class="navtab" data-view="workout">Workout</div>
     <div class="navtab" data-view="guide">Visual Guide</div>
@@ -358,10 +570,13 @@
   <!-- TODAY VIEW -->
   <div id="view-today" class="hidden">
     <div class="card">
-      <div class="row">
+      <div class="row" style="justify-content:space-between; align-items:flex-end">
         <div class="field" style="flex:0 0 180px">
           <label for="diaryDate">Date</label>
           <input type="date" id="diaryDate">
+        </div>
+        <div class="field" style="flex:0 0 auto">
+          <button id="todayToWeekBtn" class="secondary">View full week →</button>
         </div>
       </div>
     </div>
@@ -500,6 +715,32 @@
       <div id="pickedFoodWrap"></div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- WEEK VIEW -->
+  <div id="view-week" class="hidden">
+    <div class="card">
+      <div class="week-nav-bar">
+        <div class="week-nav-controls">
+          <button id="weekPrevBtn" class="secondary">‹ Prev week</button>
+          <div id="weekRangeLabel" class="week-range-label"></div>
+          <button id="weekNextBtn" class="secondary">Next week ›</button>
+          <button id="weekThisBtn" class="secondary">This week</button>
+        </div>
+        <div class="sub" style="margin:0">Click any day card or column to open that day's full breakdown.</div>
+      </div>
+      <div id="weekSummaryStrip" class="week-summary-strip"></div>
+    </div>
+
+    <div id="weekDaysGrid" class="week-days-grid"></div>
+
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:baseline; gap:12px; flex-wrap:wrap">
+        <strong style="font-size:1.1rem">Weekly Nutrient Breakdown</strong>
+        <span id="weekTableSub" class="sub" style="margin:0"></span>
+      </div>
+      <div id="weekTableWrap" class="week-table-wrap"></div>
     </div>
   </div>
 
@@ -1102,7 +1343,7 @@ async function loadPeople(preferred){
   let target = preferred && people.includes(preferred) ? preferred : people[0];
   if(!target){
     personSelect.value = '__new__';
-    showNewPersonInput();
+    openLifelineWizard({isFirstRun: true});
     return;
   }
   personSelect.value = target;
@@ -1115,10 +1356,34 @@ function showNewPersonInput(){
   newPersonName.focus();
 }
 
+let currentPersonPrefs = {};
+function applyPersonPrefs(prefs){
+  currentPersonPrefs = prefs || {};
+  const tr = currentPersonPrefs.track;
+  // Existing users without saved prefs keep every tab visible
+  const showWorkout = !tr || tr.workout !== false;
+  const showSleep = !tr || tr.sleep !== false;
+  const showMedical = !tr || (tr.bp !== false || tr.glucose !== false || tr.meds !== false);
+  const toggleTab = (view, show) => {
+    const tab = document.querySelector(`.navtab[data-view="${view}"]`);
+    if(tab) tab.classList.toggle('hidden', !show);
+  };
+  toggleTab('workout', showWorkout);
+  toggleTab('guide', showWorkout);
+  toggleTab('sleep', showSleep);
+  toggleTab('medical', showMedical);
+  const qaGuide = document.querySelector('.quick-card[data-action="visual-guide"]');
+  if(qaGuide) qaGuide.classList.toggle('hidden', !showWorkout);
+}
+
 async function switchPerson(person){
   currentPerson = person;
   localStorage.setItem(LAST_PERSON_KEY, person);
-  await Promise.all([loadWeight(), loadGoals(), refreshToday(), renderMyFoods(), renderRecentFoods()]);
+  const [,,, , , prefs] = await Promise.all([
+    loadWeight(), loadGoals(), refreshToday(), renderMyFoods(), renderRecentFoods(),
+    api(`/api/person-prefs?person=${encodeURIComponent(person)}`).catch(() => ({}))
+  ]);
+  applyPersonPrefs(prefs);
   renderTrends();
   renderHome();
   syncHeightInput();
@@ -1180,6 +1445,7 @@ personSelect.addEventListener('change', async () => {
     newPersonWrap.style.display = 'none'; await switchPerson(personSelect.value);
     if(!document.getElementById('view-coach').classList.contains('hidden')) renderCoach();
     if(!document.getElementById('view-guide').classList.contains('hidden') && typeof renderVisualGuide === 'function') renderVisualGuide();
+    if(!document.getElementById('view-week').classList.contains('hidden')) renderWeekView();
   }
 });
 document.getElementById('newPersonConfirm').addEventListener('click', async () => {
@@ -1196,7 +1462,7 @@ document.getElementById('newPersonCancel').addEventListener('click', () => {
 });
 
 // ---------- nav ----------
-const NAV_VIEWS = ['home','coach','today','plan','workout','guide','weight','trends','goals','medical','sleep'];
+const NAV_VIEWS = ['home','coach','today','week','plan','workout','guide','weight','trends','goals','medical','sleep'];
 function switchNav(view){
   document.querySelectorAll('.navtab').forEach(t => t.classList.toggle('active', t.dataset.view === view));
   NAV_VIEWS.forEach(v => {
@@ -1204,6 +1470,7 @@ function switchNav(view){
   });
   if(view === 'home') renderHome();
   if(view === 'coach') renderCoach();
+  if(view === 'week') renderWeekView();
   if(view === 'plan') renderPlanWeek();
   if(view === 'workout') renderWorkoutWeek();
   if(view === 'guide' && typeof renderVisualGuide === 'function') renderVisualGuide();
@@ -4973,8 +5240,969 @@ document.getElementById('coachRedoBtn').addEventListener('click', async () => {
   catch(err){ toast(err.message); }
 });
 
+// ================= WEEK NUTRITION OVERVIEW =================
+let weekViewRefDate = localDateStr();
+
+function openDayInToday(dateStr){
+  diaryDate.value = dateStr;
+  switchNav('today');
+  refreshToday();
+  window.scrollTo({top: 0, behavior: 'instant'});
+}
+
+function fmtWeekNum(val, dec=0){
+  return Number(val || 0).toLocaleString(undefined, {minimumFractionDigits: dec, maximumFractionDigits: dec});
+}
+
+function fmtShortDay(dateStr){
+  const d = new Date(dateStr + 'T00:00:00');
+  const dow = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getDay()];
+  const mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()];
+  return {dow, short: `${mon} ${d.getDate()}`, dayNum: d.getDate(), year: d.getFullYear()};
+}
+
+function fmtWeekRangeLabel(weekDates){
+  const a = fmtShortDay(weekDates[0]);
+  const b = fmtShortDay(weekDates[6]);
+  return `${a.dow} ${a.short} – ${b.dow} ${b.short}, ${b.year}`;
+}
+
+function weekBarHtml(val, goal, mode='limit'){
+  if(!(goal > 0)) return '';
+  const pct = Math.min(100, (val / goal) * 100);
+  let cls = '';
+  if(mode === 'limit' && val > goal) cls = 'over';
+  else if(mode === 'target' && val >= goal) cls = 'good';
+  return `<div class="week-mini-bar"><div class="week-mini-fill ${cls}" style="width:${pct}%"></div></div>`;
+}
+
+document.getElementById('weekPrevBtn').addEventListener('click', () => {
+  weekViewRefDate = addDays(weekViewRefDate, -7);
+  renderWeekView();
+});
+document.getElementById('weekNextBtn').addEventListener('click', () => {
+  weekViewRefDate = addDays(weekViewRefDate, 7);
+  renderWeekView();
+});
+document.getElementById('weekThisBtn').addEventListener('click', () => {
+  weekViewRefDate = localDateStr();
+  renderWeekView();
+});
+document.getElementById('todayToWeekBtn')?.addEventListener('click', () => {
+  weekViewRefDate = diaryDate.value || localDateStr();
+  switchNav('week');
+});
+
+async function renderWeekView(){
+  if(!currentPerson) return;
+  const weekDates = weekDatesFor(weekViewRefDate);
+  const todayStr = localDateStr();
+  const thisWeekStart = weekDatesFor(todayStr)[0];
+  document.getElementById('weekRangeLabel').textContent = fmtWeekRangeLabel(weekDates);
+  const thisBtn = document.getElementById('weekThisBtn');
+  if(thisBtn) thisBtn.style.opacity = (weekDates[0] === thisWeekStart) ? '0.5' : '1';
+
+  const gridHost = document.getElementById('weekDaysGrid');
+  const sumHost = document.getElementById('weekSummaryStrip');
+  const tblHost = document.getElementById('weekTableWrap');
+  const tblSub = document.getElementById('weekTableSub');
+
+  let data;
+  try{
+    if(!currentGoals) await loadGoals();
+    data = await api(`/api/diary-week?person=${encodeURIComponent(currentPerson)}&start=${weekDates[0]}&end=${weekDates[6]}`);
+  }catch(err){
+    gridHost.innerHTML = `<div class="card empty">Could not load week data (${esc(err.message)}).</div>`;
+    sumHost.innerHTML = '';
+    tblHost.innerHTML = '';
+    return;
+  }
+
+  const g = currentGoals || {};
+  const eatBack = Boolean(g.eat_back_exercise);
+  const days = data.days || [];
+  const tot = data.totals || {};
+  const avg = data.averages || {};
+  const loggedDays = data.logged_days || 0;
+  const waterDays = data.water_days || 0;
+  const exDays = data.exercise_days || 0;
+
+  // 1. Weekly summary strip
+  const calGoal = g.calories || 0;
+  const proGoal = g.protein || 0;
+  const carbGoal = g.carbs || 0;
+  const fatGoal = g.fat || 0;
+  const naGoal = g.sodium || 0;
+  const wGoal = g.water_oz || 0;
+
+  const naAvgCls = (loggedDays > 0 && naGoal > 0 && avg.sodium > naGoal) ? 'wk-val-over' : '';
+  const calAvgCls = (loggedDays > 0 && calGoal > 0 && avg.calories > calGoal) ? 'wk-val-over' : '';
+  const proAvgCls = (loggedDays > 0 && proGoal > 0 && avg.protein >= proGoal) ? 'wk-val-good' : '';
+  const wAvgCls = (waterDays > 0 && wGoal > 0 && avg.water_oz >= wGoal) ? 'wk-val-good' : '';
+
+  sumHost.innerHTML = `
+    <div class="week-sum-tile">
+      <div class="wl">Days logged</div>
+      <div class="wv">${loggedDays} / 7</div>
+      <div class="ws">${fmtWeekNum(tot.entry_count)} food items logged</div>
+    </div>
+    <div class="week-sum-tile">
+      <div class="wl">Avg calories</div>
+      <div class="wv ${calAvgCls}">${loggedDays ? fmtWeekNum(avg.calories) + ' kcal' : '—'}</div>
+      <div class="ws">${calGoal > 0 ? 'Goal ' + fmtWeekNum(calGoal) + ' · ' : ''}Total ${fmtWeekNum(tot.calories)}</div>
+    </div>
+    <div class="week-sum-tile">
+      <div class="wl">Avg protein</div>
+      <div class="wv ${proAvgCls}">${loggedDays ? fmtWeekNum(avg.protein) + ' g' : '—'}</div>
+      <div class="ws">${proGoal > 0 ? 'Goal ' + fmtWeekNum(proGoal) + ' g · ' : ''}Total ${fmtWeekNum(tot.protein)} g</div>
+    </div>
+    <div class="week-sum-tile">
+      <div class="wl">Avg carbs / net</div>
+      <div class="wv">${loggedDays ? fmtWeekNum(avg.carbs) + ' g' : '—'}</div>
+      <div class="ws">${loggedDays ? 'Net ' + fmtWeekNum(avg.net_carbs) + ' g · Fiber ' + fmtWeekNum(avg.fiber) + ' g' : 'No meals logged'}</div>
+    </div>
+    <div class="week-sum-tile">
+      <div class="wl">Avg sodium</div>
+      <div class="wv ${naAvgCls}">${loggedDays ? fmtWeekNum(avg.sodium) + ' mg' : '—'}</div>
+      <div class="ws">${naGoal > 0 ? 'Limit ' + fmtWeekNum(naGoal) + ' mg · ' : ''}Total ${fmtWeekNum(tot.sodium)} mg</div>
+    </div>
+    <div class="week-sum-tile">
+      <div class="wl">Avg water</div>
+      <div class="wv ${wAvgCls}">${waterDays ? fmtWeekNum(avg.water_oz) + ' oz' : '—'}</div>
+      <div class="ws">${wGoal > 0 ? 'Goal ' + fmtWeekNum(wGoal) + ' oz · ' : ''}${waterDays} day${waterDays===1?'':'s'} tracked</div>
+    </div>
+    <div class="week-sum-tile">
+      <div class="wl">Exercise</div>
+      <div class="wv">${tot.exercise_sessions ? fmtWeekNum(tot.exercise_kcal) + ' kcal' : '—'}</div>
+      <div class="ws">${tot.exercise_sessions ? `${tot.exercise_sessions} session${tot.exercise_sessions===1?'':'s'} · ${fmtWeekNum(tot.exercise_min)} min` : 'None logged'}</div>
+    </div>
+  `;
+
+  // 2. Seven clickable day cards
+  gridHost.innerHTML = days.map(d => {
+    const info = fmtShortDay(d.date);
+    const isToday = d.date === todayStr;
+    const hasFood = d.entry_count > 0;
+    const dayCalGoal = calGoal > 0 ? (calGoal + (eatBack ? d.exercise_kcal : 0)) : 0;
+    const calOver = dayCalGoal > 0 && d.calories > dayCalGoal;
+    const naOver = naGoal > 0 && d.sodium > naGoal;
+    const waterGood = wGoal > 0 && d.water_oz >= wGoal;
+
+    const bodyHtml = hasFood ? `
+      <div class="week-cal-block">
+        <div class="week-cal-num ${calOver ? 'wk-val-over' : ''}">
+          ${fmtWeekNum(d.calories)} <span class="week-cal-goal">${dayCalGoal > 0 ? '/ ' + fmtWeekNum(dayCalGoal) : ''} kcal</span>
+        </div>
+        ${weekBarHtml(d.calories, dayCalGoal, 'limit')}
+      </div>
+      <div class="week-metrics">
+        <div>
+          <div class="week-mrow-top"><span class="ml">Protein</span><span class="mv ${proGoal>0 && d.protein>=proGoal ? 'wk-val-good':''}">${fmtWeekNum(d.protein)}${proGoal>0?' / '+fmtWeekNum(proGoal):''} g</span></div>
+          ${weekBarHtml(d.protein, proGoal, 'target')}
+        </div>
+        <div>
+          <div class="week-mrow-top"><span class="ml">Carbs <span style="font-size:0.78rem">(net ${fmtWeekNum(d.net_carbs)}g)</span></span><span class="mv ${carbGoal>0 && d.carbs>carbGoal ? 'wk-val-over':''}">${fmtWeekNum(d.carbs)}${carbGoal>0?' / '+fmtWeekNum(carbGoal):''} g</span></div>
+          ${weekBarHtml(d.carbs, carbGoal, 'limit')}
+        </div>
+        <div>
+          <div class="week-mrow-top"><span class="ml">Fat</span><span class="mv">${fmtWeekNum(d.fat)}${fatGoal>0?' / '+fmtWeekNum(fatGoal):''} g</span></div>
+          ${weekBarHtml(d.fat, fatGoal, 'limit')}
+        </div>
+        <div>
+          <div class="week-mrow-top"><span class="ml">Sodium</span><span class="mv ${naOver ? 'wk-val-over' : ''}">${fmtWeekNum(d.sodium)}${naGoal>0?' / '+fmtWeekNum(naGoal):''} mg</span></div>
+          ${weekBarHtml(d.sodium, naGoal, 'limit')}
+        </div>
+      </div>
+    ` : `<div class="week-day-empty-msg">Nothing logged</div>`;
+
+    const waterText = d.water_oz > 0
+      ? `<strong class="${waterGood ? 'wk-val-good' : ''}">${fmtWeekNum(d.water_oz)}${wGoal>0?' / '+fmtWeekNum(wGoal):''} oz</strong>`
+      : '—';
+    const exText = d.exercise_sessions > 0
+      ? `<strong>${fmtWeekNum(d.exercise_kcal)} kcal</strong>${d.exercise_min > 0 ? ' (' + fmtWeekNum(d.exercise_min) + 'm)' : ''}`
+      : '—';
+
+    return `
+      <div class="week-day-card ${isToday ? 'is-today' : ''}" data-open-day="${d.date}" role="button" tabindex="0">
+        <div class="week-day-head">
+          <div>
+            <div class="week-day-name">${info.dow}</div>
+            <div class="week-day-date">${info.short}</div>
+          </div>
+          ${isToday ? '<span class="week-today-pill">TODAY</span>' : ''}
+        </div>
+        ${bodyHtml}
+        <div class="week-day-extras">
+          <div>💧 Water: ${waterText}</div>
+          <div>🏃 Exercise: ${exText}</div>
+        </div>
+        <div class="week-day-foot">
+          <span class="wk-items">${hasFood ? d.entry_count + ' item' + (d.entry_count===1?'':'s') : 'Empty'}</span>
+          <span class="wk-open">${isToday ? 'Open today →' : 'Open day →'}</span>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  gridHost.querySelectorAll('[data-open-day]').forEach(card => {
+    card.addEventListener('click', () => openDayInToday(card.dataset.openDay));
+    card.addEventListener('keydown', e => {
+      if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); openDayInToday(card.dataset.openDay); }
+    });
+  });
+
+  // 3. Full Mon-Sun nutrient breakdown table
+  tblSub.textContent = loggedDays > 0
+    ? `Daily averages are across ${loggedDays} logged day${loggedDays===1?'':'s'} (click any day column to open it)`
+    : 'No meals logged in this week yet (click any day column to log food)';
+
+  const sections = [
+    {
+      title: 'Macros',
+      rows: [
+        {key:'calories', label:'Calories', unit:'kcal', goalKey:'calories', mode:'limit', kind:'food'},
+        {key:'protein', label:'Protein', unit:'g', goalKey:'protein', mode:'target', kind:'food'},
+        {key:'carbs', label:'Carbs', unit:'g', goalKey:'carbs', mode:'limit', kind:'food'},
+        {key:'net_carbs', label:'Net carbs', unit:'g', goalKey:null, mode:'neutral', kind:'food'},
+        {key:'fat', label:'Fat', unit:'g', goalKey:'fat', mode:'limit', kind:'food'},
+        {key:'sugar', label:'Sugar', unit:'g', goalKey:null, mode:'neutral', kind:'food'},
+        {key:'fiber', label:'Fiber', unit:'g', goalKey:null, mode:'neutral', kind:'food'},
+      ],
+    },
+    {
+      title: 'Micronutrients',
+      rows: [
+        {key:'sodium', label:'Sodium', unit:'mg', goalKey:'sodium', mode:'limit', kind:'food'},
+        {key:'cholesterol', label:'Cholesterol', unit:'mg', goalKey:'cholesterol', mode:'limit', kind:'food'},
+        {key:'potassium', label:'Potassium', unit:'mg', goalKey:'potassium', mode:'target', kind:'food'},
+        {key:'calcium', label:'Calcium', unit:'mg', goalKey:'calcium', mode:'target', kind:'food'},
+        {key:'iron', label:'Iron', unit:'mg', goalKey:'iron', mode:'target', kind:'food'},
+        {key:'vitamin_a', label:'Vitamin A', unit:'mcg', goalKey:'vitamin_a', mode:'target', kind:'food'},
+        {key:'vitamin_c', label:'Vitamin C', unit:'mg', goalKey:'vitamin_c', mode:'target', kind:'food'},
+        {key:'saturated_fat', label:'Saturated fat', unit:'g', goalKey:'saturated_fat', mode:'limit', kind:'food'},
+        {key:'trans_fat', label:'Trans fat', unit:'g', goalKey:'trans_fat', mode:'limit', kind:'food'},
+      ],
+    },
+    {
+      title: 'Hydration & Exercise',
+      rows: [
+        {key:'water_oz', label:'Water', unit:'oz', goalKey:'water_oz', mode:'target', kind:'water'},
+        {key:'exercise_kcal', label:'Exercise burned', unit:'kcal', goalKey:null, mode:'neutral', kind:'exercise'},
+        {key:'exercise_min', label:'Exercise time', unit:'min', goalKey:null, mode:'neutral', kind:'exercise'},
+      ],
+    },
+  ];
+
+  const valClass = (val, goal, mode) => {
+    if(!(goal > 0)) return '';
+    if(mode === 'limit' && val > goal) return 'wk-val-over';
+    if(mode === 'target' && val >= goal) return 'wk-val-good';
+    return '';
+  };
+
+  const dayHeaders = days.map(d => {
+    const info = fmtShortDay(d.date);
+    const isToday = d.date === todayStr;
+    return `<th class="wk-day-th ${isToday ? 'wk-col-today' : ''}" data-open-day="${d.date}" title="Open ${info.dow} ${info.short}">
+      <div class="wk-th-dow">${info.dow}${isToday ? ' •' : ''}</div>
+      <div class="wk-th-dt">${info.short}</div>
+    </th>`;
+  }).join('');
+
+  let tbody = '';
+  sections.forEach(sec => {
+    tbody += `<tr class="wk-sec-row"><td colspan="${days.length + 4}">${sec.title}</td></tr>`;
+    sec.rows.forEach(r => {
+      const goalVal = r.goalKey ? (g[r.goalKey] || 0) : 0;
+      const goalText = goalVal > 0 ? `${fmtWeekNum(goalVal)} ${r.unit}` : '—';
+      const dayCells = days.map(d => {
+        const isToday = d.date === todayStr;
+        const hasVal = r.kind === 'food' ? (d.entry_count > 0)
+          : r.kind === 'water' ? (d.water_oz > 0)
+          : (d.exercise_sessions > 0);
+        const v = d[r.key] || 0;
+        const effGoal = (r.key === 'calories' && goalVal > 0 && eatBack) ? (goalVal + d.exercise_kcal) : goalVal;
+        const cls = hasVal ? valClass(v, effGoal, r.mode) : 'wk-val-empty';
+        const txt = hasVal ? fmtWeekNum(v) : '—';
+        return `<td class="wk-day-td ${isToday ? 'wk-col-today' : ''} ${cls}" data-open-day="${d.date}">${txt}</td>`;
+      }).join('');
+
+      const activeDays = r.kind === 'food' ? loggedDays : r.kind === 'water' ? waterDays : exDays;
+      const totVal = tot[r.key] || 0;
+      const avgVal = avg[r.key] || 0;
+      const totTxt = activeDays > 0 ? `${fmtWeekNum(totVal)} ${r.unit}` : '—';
+      const avgCls = activeDays > 0 ? valClass(avgVal, goalVal, r.mode) : 'wk-val-empty';
+      const avgTxt = activeDays > 0 ? `${fmtWeekNum(avgVal)} ${r.unit}` : '—';
+
+      tbody += `<tr>
+        <td>${r.label} <span style="color:var(--muted); font-weight:400; font-size:0.84rem">(${r.unit})</span></td>
+        <td style="color:var(--muted)">${goalText}</td>
+        ${dayCells}
+        <td class="wk-col-total">${totTxt}</td>
+        <td class="wk-col-avg ${avgCls}">${avgTxt}</td>
+      </tr>`;
+    });
+  });
+
+  tblHost.innerHTML = `
+    <table class="week-table">
+      <thead>
+        <tr>
+          <th>Nutrient</th>
+          <th>Daily Goal</th>
+          ${dayHeaders}
+          <th class="wk-col-total">Week Total</th>
+          <th class="wk-col-avg">Daily Avg</th>
+        </tr>
+      </thead>
+      <tbody>${tbody}</tbody>
+    </table>
+  `;
+
+  tblHost.querySelectorAll('[data-open-day]').forEach(el => {
+    el.addEventListener('click', () => openDayInToday(el.dataset.openDay));
+  });
+}
+
 document.getElementById('workoutOpenGuideBtn')?.addEventListener('click', () => switchNav('guide'));
-loadPeople(localStorage.getItem(LAST_PERSON_KEY)).then(() => { if(location.hash === '#coach') switchNav('coach'); else if(location.hash === '#guide') switchNav('guide'); });
+
+// ---------- First-Run & Re-Runnable Lifeline Setup Wizard ----------
+let llWiz = null;
+
+function llCalcTargets(d){
+  const wtLb = d.units === 'metric' ? (parseFloat(d.weightKg) || 0) * 2.20462 : (parseFloat(d.weightLb) || 0);
+  const hIn = d.units === 'metric'
+    ? (parseFloat(d.heightCm) || 0) / 2.54
+    : ((parseFloat(d.heightFt) || 0) * 12 + (parseFloat(d.heightIn) || 0));
+  const age = parseInt(d.age, 10) || 30;
+  const wtKg = wtLb > 0 ? wtLb * 0.453592 : 77;
+  const hCm = hIn > 0 ? hIn * 2.54 : 175;
+  const bmr = 10 * wtKg + 6.25 * hCm - 5 * age + (d.sex === 'female' ? -161 : 5);
+  const multMap = {sedentary: 1.2, light: 1.375, moderate: 1.55, active: 1.725};
+  const tdee = bmr * (multMap[d.activity] || 1.375);
+  let cal = tdee;
+  if(d.goalMode === 'lose') cal = Math.max(d.sex === 'female' ? 1200 : 1500, tdee - 500);
+  else if(d.goalMode === 'gain') cal = tdee + 250;
+  cal = Math.round(cal / 10) * 10;
+  const protein = Math.round((cal * 0.30) / 4);
+  const fat = Math.round((cal * 0.28) / 9);
+  const carbs = Math.max(50, Math.round((cal - protein * 4 - fat * 9) / 4));
+  const water = Math.min(128, Math.max(64, Math.round((wtLb > 0 ? wtLb * 0.5 : 64) / 4) * 4));
+  return {calories: cal, protein, carbs, fat, water_oz: water, sodium: d.track.bp ? 1800 : 2300};
+}
+
+function llEnsureModal(){
+  let bd = document.getElementById('llWizBackdrop');
+  if(!bd){
+    bd = document.createElement('div');
+    bd.id = 'llWizBackdrop';
+    bd.className = 'wiz-backdrop hidden';
+    document.body.appendChild(bd);
+  }
+  return bd;
+}
+
+async function openLifelineWizard(opts){
+  opts = opts || {};
+  const isFirstRun = !!opts.isFirstRun;
+  const addAnother = !!opts.addAnother;
+  const status = await api('/api/setup/status').catch(() => ({hasPeople: false, people: [], integrations: {}}));
+  const editingExisting = !isFirstRun && !addAnother && !!currentPerson;
+
+  let curGoals = {};
+  let curPrefs = {};
+  let curWeightLb = '';
+  if(editingExisting){
+    curGoals = currentGoals || {};
+    curPrefs = currentPersonPrefs || {};
+    if(weightEntries && weightEntries.length) curWeightLb = String(weightEntries[weightEntries.length - 1].lb);
+  }
+  const hInTotal = parseFloat(curGoals.height_in) || 0;
+  const units = curPrefs.units || 'us';
+  const draft = {
+    step: 1,
+    isFirstRun,
+    editingExisting,
+    addAnother,
+    done: false,
+    donePerson: '',
+    units,
+    name: editingExisting ? currentPerson : '',
+    sex: curPrefs.sex || 'male',
+    age: curGoals.age ? String(Math.round(curGoals.age)) : '',
+    heightFt: hInTotal ? String(Math.floor(hInTotal / 12)) : '5',
+    heightIn: hInTotal ? String(Math.round(hInTotal % 12)) : '10',
+    heightCm: hInTotal ? String(Math.round(hInTotal * 2.54)) : '178',
+    weightLb: curWeightLb,
+    weightKg: curWeightLb ? String((parseFloat(curWeightLb) / 2.20462).toFixed(1)) : '',
+    goalWeightLb: curPrefs.goal_weight_lb ? String(curPrefs.goal_weight_lb) : '',
+    goalWeightKg: curPrefs.goal_weight_lb ? String((curPrefs.goal_weight_lb / 2.20462).toFixed(1)) : '',
+    goalMode: curPrefs.goal_mode || 'lose',
+    activity: curPrefs.activity_level || 'light',
+    targetsTouched: editingExisting && (curGoals.calories > 0),
+    calories: curGoals.calories ? Math.round(curGoals.calories) : 2000,
+    protein: curGoals.protein ? Math.round(curGoals.protein) : 150,
+    carbs: curGoals.carbs ? Math.round(curGoals.carbs) : 210,
+    fat: curGoals.fat ? Math.round(curGoals.fat) : 62,
+    water_oz: curGoals.water_oz ? Math.round(curGoals.water_oz) : 80,
+    sodium: curGoals.sodium ? Math.round(curGoals.sodium) : 2300,
+    equipment: curGoals.equipment || '',
+    conditions: curGoals.conditions || '',
+    track: {
+      workout: curPrefs.track ? curPrefs.track.workout !== false : true,
+      sleep: curPrefs.track ? curPrefs.track.sleep !== false : true,
+      bp: curPrefs.track ? curPrefs.track.bp !== false : false,
+      glucose: curPrefs.track ? curPrefs.track.glucose !== false : false,
+      meds: curPrefs.track ? curPrefs.track.meds !== false : false,
+    },
+    integrations: status.integrations || {},
+    ollamaUrl: (status.integrations && status.integrations.ollamaUrl) || '',
+    ollamaModel: (status.integrations && status.integrations.ollamaModel) || 'llama3.2:3b',
+    ollamaVisionModel: (status.integrations && status.integrations.ollamaVisionModel) || '',
+    ollamaModels: [],
+    usdaApiKey: '',
+    haUrl: (status.integrations && status.integrations.haUrl) || '',
+    haToken: '',
+    anthropicApiKey: '',
+    coachModel: (status.integrations && status.integrations.coachModel) || 'claude-haiku-5-5',
+    testMsg: {},
+    saving: false,
+    errMsg: '',
+  };
+  if(!draft.targetsTouched){
+    Object.assign(draft, llCalcTargets(draft));
+  }
+  llWiz = draft;
+  llRenderWizard();
+}
+
+function llCloseWizard(){
+  const bd = document.getElementById('llWizBackdrop');
+  if(bd) bd.classList.add('hidden');
+  llWiz = null;
+}
+
+function llSyncWizardDOM(bd){
+  if(!llWiz || !bd) return;
+  const g = id => { const el = bd.querySelector('#' + id); return el ? el.value : null; };
+  if(llWiz.step === 1){
+    if(g('lwName') !== null) llWiz.name = g('lwName');
+    if(g('lwAge') !== null) llWiz.age = g('lwAge');
+    if(llWiz.units === 'us'){
+      if(g('lwFt') !== null) llWiz.heightFt = g('lwFt');
+      if(g('lwIn') !== null) llWiz.heightIn = g('lwIn');
+      if(g('lwWtLb') !== null) llWiz.weightLb = g('lwWtLb');
+      if(g('lwGoalLb') !== null) llWiz.goalWeightLb = g('lwGoalLb');
+    }else{
+      if(g('lwCm') !== null) llWiz.heightCm = g('lwCm');
+      if(g('lwWtKg') !== null) llWiz.weightKg = g('lwWtKg');
+      if(g('lwGoalKg') !== null) llWiz.goalWeightKg = g('lwGoalKg');
+    }
+  }else if(llWiz.step === 2){
+    if(g('lwCal') !== null) llWiz.calories = parseInt(g('lwCal'), 10) || 0;
+    if(g('lwPro') !== null) llWiz.protein = parseInt(g('lwPro'), 10) || 0;
+    if(g('lwCarb') !== null) llWiz.carbs = parseInt(g('lwCarb'), 10) || 0;
+    if(g('lwFat') !== null) llWiz.fat = parseInt(g('lwFat'), 10) || 0;
+    if(g('lwWater') !== null) llWiz.water_oz = parseInt(g('lwWater'), 10) || 0;
+    if(g('lwSod') !== null) llWiz.sodium = parseInt(g('lwSod'), 10) || 0;
+    if(g('lwEquip') !== null) llWiz.equipment = g('lwEquip');
+    if(g('lwCond') !== null) llWiz.conditions = g('lwCond');
+  }else if(llWiz.step === 4){
+    if(g('lwOllamaUrl') !== null) llWiz.ollamaUrl = g('lwOllamaUrl');
+    if(g('lwOllamaModel') !== null) llWiz.ollamaModel = g('lwOllamaModel');
+    if(g('lwOllamaVis') !== null) llWiz.ollamaVisionModel = g('lwOllamaVis');
+    if(g('lwUsdaKey') !== null) llWiz.usdaApiKey = g('lwUsdaKey');
+    if(g('lwHaUrl') !== null) llWiz.haUrl = g('lwHaUrl');
+    if(g('lwHaTok') !== null) llWiz.haToken = g('lwHaTok');
+    if(g('lwClaudeKey') !== null) llWiz.anthropicApiKey = g('lwClaudeKey');
+  }
+}
+
+async function llFinishWizard(){
+  const d = llWiz;
+  const cleanName = (d.name || '').trim().replace(/[^A-Za-z0-9_-]/g, '');
+  if(!cleanName){
+    d.step = 1;
+    d.errMsg = 'Please enter a name (letters or numbers, no spaces).';
+    llRenderWizard();
+    return;
+  }
+  d.saving = true; d.errMsg = '';
+  llRenderWizard();
+
+  try{
+    // 1. Save any optional integrations entered on Step 4
+    const intPayload = {};
+    if(d.ollamaUrl.trim() !== (d.integrations.ollamaUrl || '')){
+      intPayload.ollamaUrl = d.ollamaUrl.trim();
+    }
+    if(d.ollamaUrl.trim()){
+      intPayload.ollamaModel = d.ollamaModel.trim() || 'llama3.2:3b';
+      intPayload.ollamaVisionModel = d.ollamaVisionModel.trim();
+    }
+    if(d.usdaApiKey.trim()) intPayload.usdaApiKey = d.usdaApiKey.trim();
+    if(d.haUrl.trim() !== (d.integrations.haUrl || '')) intPayload.haUrl = d.haUrl.trim();
+    if(d.haToken.trim()) intPayload.haToken = d.haToken.trim();
+    if(d.anthropicApiKey.trim()){
+      intPayload.anthropicApiKey = d.anthropicApiKey.trim();
+      intPayload.coachModel = d.coachModel || 'claude-haiku-5-5';
+    }
+    if(Object.keys(intPayload).length){
+      const intRes = await api('/api/setup/integrations', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(intPayload)
+      });
+      if(intRes && intRes.integrations) d.integrations = intRes.integrations;
+    }
+
+    // 2. Compute canonical imperial numbers for DB
+    const hIn = d.units === 'metric'
+      ? Math.round(((parseFloat(d.heightCm) || 0) / 2.54) * 10) / 10
+      : Math.round(((parseFloat(d.heightFt) || 0) * 12 + (parseFloat(d.heightIn) || 0)) * 10) / 10;
+    const wtLb = d.units === 'metric'
+      ? Math.round(((parseFloat(d.weightKg) || 0) * 2.20462) * 10) / 10
+      : (parseFloat(d.weightLb) || 0);
+    const goalWtLb = d.units === 'metric'
+      ? Math.round(((parseFloat(d.goalWeightKg) || 0) * 2.20462) * 10) / 10
+      : (parseFloat(d.goalWeightLb) || 0);
+
+    await api('/api/setup/complete', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        person: cleanName,
+        client_date: localDateStr(),
+        current_weight_lb: wtLb > 0 ? wtLb : null,
+        goals: {
+          calories: d.calories || 0,
+          protein: d.protein || 0,
+          carbs: d.carbs || 0,
+          fat: d.fat || 0,
+          water_oz: d.water_oz || 0,
+          sodium: d.sodium || 0,
+          height_in: hIn > 0 ? hIn : 0,
+          age: parseInt(d.age, 10) || 0,
+          equipment: d.equipment || '',
+          conditions: d.conditions || '',
+        },
+        prefs: {
+          units: d.units,
+          sex: d.sex,
+          goal_mode: d.goalMode,
+          goal_weight_lb: goalWtLb > 0 ? goalWtLb : null,
+          activity_level: d.activity,
+          track: d.track,
+        }
+      })
+    });
+
+    await loadPeople(cleanName);
+    d.saving = false;
+    d.done = true;
+    d.donePerson = cleanName;
+    llRenderWizard();
+  }catch(e){
+    d.saving = false;
+    d.errMsg = e.message || 'Could not save setup. Please try again.';
+    llRenderWizard();
+  }
+}
+
+function llRenderWizard(){
+  const bd = llEnsureModal();
+  if(!llWiz){ bd.classList.add('hidden'); return; }
+  const d = llWiz;
+  bd.classList.remove('hidden');
+
+  const stepLabels = ['About You','Targets','Tracking','Extras','Finish'];
+  let body = '';
+
+  if(d.done){
+    const aiOn = !!(d.integrations && d.integrations.aiConfigured);
+    body = `
+      <div class="wiz-done-box">
+        <div class="wiz-done-icon">🎉</div>
+        <h2 class="wiz-h2">You're all set, ${esc(displayName(d.donePerson))}!</h2>
+        <p class="wiz-lead" style="max-width:540px">
+          Your profile, daily targets (${d.calories} kcal · ${d.protein}g protein · ${d.water_oz} oz water), and starting stats are saved.
+          ${aiOn ? 'Your AI Coach already has your basics on file so it won\'t re-ask them.' : 'Everything works 100% offline/locally — you can connect AI or Home Assistant anytime from the Setup Wizard button.'}
+        </p>
+        <div class="wiz-done-acts">
+          <button type="button" id="lwGoToday">Log My First Meal →</button>
+          ${aiOn ? `<button type="button" id="lwGoCoach" class="secondary">💬 Meet Your AI Coach</button>` : ''}
+          <button type="button" id="lwGoHome" class="secondary">Go to Home Dashboard</button>
+          <button type="button" id="lwAddAnother" class="secondary">+ Add Another Person</button>
+        </div>
+      </div>`;
+  }else if(d.step === 1){
+    const wtLbPreview = d.units === 'metric' ? (parseFloat(d.weightKg) || 0) * 2.20462 : (parseFloat(d.weightLb) || 0);
+    const hInPreview = d.units === 'metric' ? (parseFloat(d.heightCm) || 0) / 2.54 : ((parseFloat(d.heightFt) || 0) * 12 + (parseFloat(d.heightIn) || 0));
+    const bmiPrev = (wtLbPreview > 0 && hInPreview > 0) ? ((wtLbPreview / (hInPreview * hInPreview)) * 703).toFixed(1) : null;
+    body = `
+      <div>
+        <h2 class="wiz-h2">${d.editingExisting ? 'Update Your Profile' : (d.addAnother ? 'Add a Household Member' : 'Welcome to Lifeline')}</h2>
+        <p class="wiz-lead">${d.editingExisting
+          ? 'Tweak your profile, daily targets, tracking tabs, or optional integrations. Your logged meals and history stay untouched.'
+          : 'Your private, self-hosted nutrition, fitness, and health tracker — no subscriptions, no ads, and your data stays on your own hardware.'}</p>
+      </div>
+      ${d.errMsg ? `<div class="wiz-note err">${esc(d.errMsg)}</div>` : ''}
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap">
+        <span class="wiz-sec-h">Units</span>
+        <div style="display:flex; gap:8px">
+          <button type="button" class="${d.units==='us'?'':'secondary'}" data-lwunit="us">US (ft/in, lb)</button>
+          <button type="button" class="${d.units==='metric'?'':'secondary'}" data-lwunit="metric">Metric (cm, kg)</button>
+        </div>
+      </div>
+      <div class="wiz-grid2">
+        <div class="field">
+          <label for="lwName">Your Name (letters/numbers)</label>
+          <input type="text" id="lwName" value="${esc(d.name)}" placeholder="e.g. Alex" ${d.editingExisting ? 'readonly style="opacity:.75"' : ''}>
+        </div>
+        <div class="field">
+          <label for="lwAge">Age</label>
+          <input type="number" id="lwAge" min="13" max="110" value="${esc(d.age)}" placeholder="e.g. 28">
+        </div>
+      </div>
+      <div class="wiz-sec">
+        <div class="wiz-sec-h">Sex (used only for calorie math)</div>
+        <div class="wiz-grid2">
+          <button type="button" class="wiz-choice${d.sex==='male'?' on':''}" data-lwsex="male"><b>Male</b></button>
+          <button type="button" class="wiz-choice${d.sex==='female'?' on':''}" data-lwsex="female"><b>Female</b></button>
+        </div>
+      </div>
+      ${d.units === 'us'
+        ? `<div class="wiz-grid2">
+            <div class="field"><label for="lwFt">Height (Feet)</label><input type="number" id="lwFt" min="3" max="8" value="${esc(d.heightFt)}"></div>
+            <div class="field"><label for="lwIn">Height (Inches)</label><input type="number" id="lwIn" min="0" max="11" value="${esc(d.heightIn)}"></div>
+          </div>
+          <div class="wiz-grid2">
+            <div class="field"><label for="lwWtLb">Current Weight (lb)</label><input type="number" step="0.1" id="lwWtLb" value="${esc(d.weightLb)}" placeholder="e.g. 185"></div>
+            <div class="field"><label for="lwGoalLb">Goal Weight (lb, optional)</label><input type="number" step="0.1" id="lwGoalLb" value="${esc(d.goalWeightLb)}" placeholder="e.g. 170"></div>
+          </div>`
+        : `<div class="wiz-grid3">
+            <div class="field"><label for="lwCm">Height (cm)</label><input type="number" id="lwCm" min="100" max="240" value="${esc(d.heightCm)}"></div>
+            <div class="field"><label for="lwWtKg">Current Weight (kg)</label><input type="number" step="0.1" id="lwWtKg" value="${esc(d.weightKg)}" placeholder="e.g. 84"></div>
+            <div class="field"><label for="lwGoalKg">Goal Weight (kg, optional)</label><input type="number" step="0.1" id="lwGoalKg" value="${esc(d.goalWeightKg)}" placeholder="e.g. 77"></div>
+          </div>`}
+      ${bmiPrev ? `<div class="wiz-note">Calculated BMI: <b>${bmiPrev}</b> — we'll use your height, weight, and age in the next step to suggest daily calorie and macro targets.</div>` : ''}`;
+  }else if(d.step === 2){
+    body = `
+      <div>
+        <h2 class="wiz-h2">Your Goal &amp; Daily Targets</h2>
+        <p class="wiz-lead">Pick your main goal and activity level — Lifeline calculates real starting targets automatically, and you can tweak any number below.</p>
+      </div>
+      <div class="wiz-sec">
+        <div class="wiz-sec-h">Main Goal</div>
+        <div class="wiz-grid3">
+          <button type="button" class="wiz-choice${d.goalMode==='lose'?' on':''}" data-lwgoal="lose"><b>Lose Weight</b><span>Steady ~1 lb/week deficit</span></button>
+          <button type="button" class="wiz-choice${d.goalMode==='maintain'?' on':''}" data-lwgoal="maintain"><b>Maintain</b><span>Stay steady &amp; eat balanced</span></button>
+          <button type="button" class="wiz-choice${d.goalMode==='gain'?' on':''}" data-lwgoal="gain"><b>Build / Gain</b><span>Gentle surplus for strength</span></button>
+        </div>
+      </div>
+      <div class="wiz-sec">
+        <div class="wiz-sec-h">Typical Activity Level</div>
+        <div class="wiz-grid4">
+          <button type="button" class="wiz-choice${d.activity==='sedentary'?' on':''}" data-lwact="sedentary"><b>Mostly Seated</b><span>Desk job, light daily walking</span></button>
+          <button type="button" class="wiz-choice${d.activity==='light'?' on':''}" data-lwact="light"><b>Lightly Active</b><span>1–3 workouts/week or on your feet</span></button>
+          <button type="button" class="wiz-choice${d.activity==='moderate'?' on':''}" data-lwact="moderate"><b>Moderately Active</b><span>3–5 workouts/week</span></button>
+          <button type="button" class="wiz-choice${d.activity==='active'?' on':''}" data-lwact="active"><b>Very Active</b><span>Hard training or physical job</span></button>
+        </div>
+      </div>
+      <div class="wiz-sec">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px">
+          <span class="wiz-sec-h">Suggested Daily Targets (Editable)</span>
+          <button type="button" id="lwRecalc" class="secondary" style="padding:5px 10px; font-size:0.82rem">Reset to Suggested</button>
+        </div>
+        <div class="wiz-grid3">
+          <div class="field">
+            <label for="lwCal">Daily Calories (kcal)</label>
+            <div class="wiz-nudge">
+              <button type="button" class="secondary" data-lwcalnudge="-100">−100</button>
+              <input type="number" id="lwCal" value="${d.calories}">
+              <button type="button" class="secondary" data-lwcalnudge="100">+100</button>
+            </div>
+          </div>
+          <div class="field"><label for="lwPro">Protein (g)</label><input type="number" id="lwPro" value="${d.protein}"></div>
+          <div class="field"><label for="lwCarb">Carbs (g)</label><input type="number" id="lwCarb" value="${d.carbs}"></div>
+          <div class="field"><label for="lwFat">Fat (g)</label><input type="number" id="lwFat" value="${d.fat}"></div>
+          <div class="field"><label for="lwWater">Water (oz/day)</label><input type="number" id="lwWater" value="${d.water_oz}"></div>
+          <div class="field"><label for="lwSod">Sodium Limit (mg)</label><input type="number" id="lwSod" value="${d.sodium}"></div>
+        </div>
+      </div>
+      <div class="wiz-grid2">
+        <div class="field"><label for="lwEquip">Home Gym Equipment (optional)</label><input type="text" id="lwEquip" value="${esc(d.equipment)}" placeholder="e.g. dumbbells, kettlebell, treadmill"></div>
+        <div class="field"><label for="lwCond">Health / Diet Notes (optional)</label><input type="text" id="lwCond" value="${esc(d.conditions)}" placeholder="e.g. low-carb, dairy-free, knee injury"></div>
+      </div>`;
+  }else if(d.step === 3){
+    const toggles = [
+      {k:'workout', title:'Workouts & Visual Guide', desc:'Weekly workout calendar, exercise logging, and illustrated form cards with timers.'},
+      {k:'sleep', title:'Sleep Tracking', desc:'Log bedtime, wake time, and sleep quality trends.'},
+      {k:'bp', title:'Blood Pressure', desc:'Track readings with automatic AHA blood pressure staging under Medical Info.'},
+      {k:'glucose', title:'Blood Sugar & A1C', desc:'Log fasting/post-meal glucose and A1C under Medical Info (great for diabetes).'},
+      {k:'meds', title:'Medications & Dose Log', desc:'Keep a medication list, log doses, and generate printable Doctor Visit Summaries.'},
+    ];
+    body = `
+      <div>
+        <h2 class="wiz-h2">What Do You Want to Track?</h2>
+        <p class="wiz-lead"><b>Food logging, Weekly food view, Meal planning, and Weight</b> are always ready. Turn on any extra tabs you want — you can change these anytime.</p>
+      </div>
+      <div class="wiz-grid2">
+        ${toggles.map(t => `<label class="wiz-toggle-card${d.track[t.k]?' on':''}">
+          <input type="checkbox" data-lwtr="${t.k}"${d.track[t.k]?' checked':''}>
+          <div><b>${esc(t.title)}</b><span>${esc(t.desc)}</span></div>
+        </label>`).join('')}
+      </div>`;
+  }else if(d.step === 4){
+    const intg = d.integrations || {};
+    const msgBox = k => d.testMsg[k] ? `<div class="wiz-note ${d.testMsg[k].ok?'ok':'err'}" style="padding:9px 12px; font-size:0.88rem">${esc(d.testMsg[k].text)}</div>` : '';
+    body = `
+      <div>
+        <h2 class="wiz-h2">Optional Extras (Skip Any or All!)</h2>
+        <p class="wiz-lead">Lifeline works great right out of the box with zero extra accounts or API keys. Only fill in the ones you actually want.</p>
+      </div>
+
+      <div class="wiz-int-card">
+        <div class="wiz-int-head">
+          <b>1. Local AI via Ollama (Free &amp; Private)</b>
+          ${intg.ollamaUrl ? `<span class="wiz-badge-ok">Configured ✓</span>` : `<span style="color:var(--muted); font-size:0.84rem">Optional — powers AI Coach, "Describe a meal", recipes &amp; workouts</span>`}
+        </div>
+        <div class="row">
+          <div class="field"><label for="lwOllamaUrl">Ollama Server URL</label><input type="text" id="lwOllamaUrl" value="${esc(d.ollamaUrl)}" placeholder="http://localhost:11434"></div>
+          <div class="field" style="flex:0 0 auto"><button type="button" class="secondary" data-lwtest="ollama">Test &amp; Load Models</button></div>
+        </div>
+        ${d.ollamaModels.length
+          ? `<div class="wiz-grid2">
+              <div class="field"><label for="lwOllamaModel">Chat / Meal Model</label><select id="lwOllamaModel">${d.ollamaModels.map(m => `<option value="${esc(m)}"${m===d.ollamaModel?' selected':''}>${esc(m)}</option>`).join('')}</select></div>
+              <div class="field"><label for="lwOllamaVis">Label-Photo Vision Model (optional)</label><select id="lwOllamaVis"><option value="">Same as chat model</option>${d.ollamaModels.map(m => `<option value="${esc(m)}"${m===d.ollamaVisionModel?' selected':''}>${esc(m)}</option>`).join('')}</select></div>
+            </div>`
+          : `<div class="wiz-grid2">
+              <div class="field"><label for="lwOllamaModel">Model Name</label><input type="text" id="lwOllamaModel" value="${esc(d.ollamaModel)}" placeholder="llama3.2:3b"></div>
+              <div class="field"><label for="lwOllamaVis">Vision Model (optional)</label><input type="text" id="lwOllamaVis" value="${esc(d.ollamaVisionModel)}" placeholder="e.g. gemma4 or leave blank"></div>
+            </div>`}
+        ${msgBox('ollama')}
+      </div>
+
+      <div class="wiz-int-card">
+        <div class="wiz-int-head">
+          <b>2. Free USDA Food Search API Key</b>
+          ${intg.usdaConfigured ? `<span class="wiz-badge-ok">Custom Key Saved ✓</span>` : `<span style="color:var(--muted); font-size:0.84rem">Works already with DEMO_KEY (50/day) — free key at api.data.gov/signup</span>`}
+        </div>
+        <div class="row">
+          <div class="field"><label for="lwUsdaKey">USDA API Key</label><input type="text" id="lwUsdaKey" value="${esc(d.usdaApiKey)}" placeholder="${intg.usdaConfigured ? 'Saved (paste new key to replace)' : 'Leave blank to use built-in DEMO_KEY'}"></div>
+          <div class="field" style="flex:0 0 auto"><button type="button" class="secondary" data-lwtest="usda">Test Key</button></div>
+        </div>
+        ${msgBox('usda')}
+      </div>
+
+      <div class="wiz-int-card">
+        <div class="wiz-int-head">
+          <b>3. Claude API Key for AI Coach (Optional Paid Cloud AI)</b>
+          ${intg.anthropicConfigured ? `<span class="wiz-badge-ok">Key Saved ✓</span>` : `<span style="color:var(--muted); font-size:0.84rem">Leave blank to stay 100% local</span>`}
+        </div>
+        <div class="row">
+          <div class="field"><label for="lwClaudeKey">Anthropic API Key</label><input type="text" id="lwClaudeKey" value="${esc(d.anthropicApiKey)}" placeholder="${intg.anthropicConfigured ? 'Saved (paste new key to replace)' : 'sk-ant-... (optional)'}"></div>
+          <div class="field" style="flex:0 0 auto"><button type="button" class="secondary" data-lwtest="claude">Test Key</button></div>
+        </div>
+        ${msgBox('claude')}
+      </div>
+
+      <div class="wiz-int-card">
+        <div class="wiz-int-head">
+          <b>4. Home Assistant Shopping List</b>
+          ${intg.haConfigured ? `<span class="wiz-badge-ok">Connected ✓</span>` : `<span style="color:var(--muted); font-size:0.84rem">Optional — pushes planned meal groceries to HA</span>`}
+        </div>
+        <div class="wiz-grid2">
+          <div class="field"><label for="lwHaUrl">Home Assistant URL</label><input type="text" id="lwHaUrl" value="${esc(d.haUrl)}" placeholder="http://homeassistant.local:8123"></div>
+          <div class="field"><label for="lwHaTok">Long-Lived Access Token</label><input type="text" id="lwHaTok" value="${esc(d.haToken)}" placeholder="${intg.haConfigured ? 'Saved (paste new token to replace)' : 'Paste HA token'}"></div>
+        </div>
+        <div><button type="button" class="secondary" data-lwtest="ha">Test Home Assistant</button></div>
+        ${msgBox('ha')}
+      </div>`;
+  }else if(d.step === 5){
+    const wtTxt = d.units === 'metric'
+      ? (d.weightKg ? `${d.weightKg} kg` : 'Not set') + (d.goalWeightKg ? ` → Goal ${d.goalWeightKg} kg` : '')
+      : (d.weightLb ? `${d.weightLb} lb` : 'Not set') + (d.goalWeightLb ? ` → Goal ${d.goalWeightLb} lb` : '');
+    const hTxt = d.units === 'metric' ? `${d.heightCm || '—'} cm` : `${d.heightFt || 0}'${d.heightIn || 0}"`;
+    const extras = ['Food & Weight', 'Weekly View'];
+    if(d.track.workout) extras.push('Workouts');
+    if(d.track.sleep) extras.push('Sleep');
+    if(d.track.bp) extras.push('Blood Pressure');
+    if(d.track.glucose) extras.push('Blood Sugar');
+    if(d.track.meds) extras.push('Medications');
+    const ints = [];
+    if(d.ollamaUrl.trim() || (d.integrations && d.integrations.ollamaUrl)) ints.push('Local Ollama AI');
+    if(d.anthropicApiKey.trim() || (d.integrations && d.integrations.anthropicConfigured)) ints.push('Claude Coach');
+    if(d.usdaApiKey.trim() || (d.integrations && d.integrations.usdaConfigured)) ints.push('Custom USDA Key');
+    if(d.haUrl.trim() || (d.integrations && d.integrations.haConfigured)) ints.push('Home Assistant');
+    body = `
+      <div>
+        <h2 class="wiz-h2">Ready to Launch!</h2>
+        <p class="wiz-lead">Check your setup below and hit Finish. You can change any of these anytime from Goals or the Setup Wizard button.</p>
+      </div>
+      ${d.errMsg ? `<div class="wiz-note err">${esc(d.errMsg)}</div>` : ''}
+      <div class="wiz-sum-grid">
+        <div class="wiz-sum-box"><div class="sk">Profile</div><div class="sv">${esc(displayName(d.name || 'You'))} &middot; ${d.age ? esc(d.age)+' yrs, ' : ''}${esc(hTxt)}<br><span style="color:var(--muted); font-size:0.9rem; font-weight:500">${esc(wtTxt)}</span></div></div>
+        <div class="wiz-sum-box"><div class="sk">Daily Targets</div><div class="sv">${d.calories} kcal &middot; ${d.water_oz} oz water<br><span style="color:var(--muted); font-size:0.9rem; font-weight:500">P ${d.protein}g &middot; C ${d.carbs}g &middot; F ${d.fat}g &middot; Na ${d.sodium}mg</span></div></div>
+        <div class="wiz-sum-box"><div class="sk">Tracking Tabs</div><div class="sv" style="font-size:0.95rem">${esc(extras.join(', '))}</div></div>
+        <div class="wiz-sum-box"><div class="sk">Optional Integrations</div><div class="sv" style="font-size:0.95rem">${ints.length ? esc(ints.join(', ')) : 'Built-in defaults (100% ready!)'}</div></div>
+      </div>
+      <div class="wiz-note ok">Your profile details will also be passed straight to your <b>AI Coach</b> so it already knows your height, weight, age, and goal if you chat with it later.</div>`;
+  }
+
+  bd.innerHTML = `
+    <div class="wiz-modal" role="dialog" aria-modal="true" aria-label="Lifeline Setup Wizard">
+      <div class="wiz-hd">
+        <div class="wiz-top">
+          <div class="wiz-title-row"><span class="wiz-logo">Lifeline</span><span class="wiz-pill-tag">Setup Wizard</span></div>
+          ${(!d.isFirstRun || d.done) ? `<button type="button" id="lwCloseTop" class="secondary" style="padding:6px 12px">Close</button>` : `<span style="color:var(--muted); font-size:0.9rem; font-weight:700">Step ${d.step} of 5</span>`}
+        </div>
+        ${d.done ? '' : `<div class="wiz-steps">
+          ${stepLabels.map((lbl, idx) => {
+            const n = idx + 1;
+            const cls = n === d.step ? 'on' : (n < d.step ? 'done' : '');
+            return `<button type="button" class="wiz-st ${cls}" data-lwstep="${n}"><span class="wn">${n < d.step ? '✓' : n}</span><span class="wl">${esc(lbl)}</span></button>`;
+          }).join('')}
+        </div>`}
+      </div>
+      <div class="wiz-body">${body}</div>
+      ${d.done ? '' : `<div class="wiz-ft">
+        <div class="wiz-ft-l">
+          ${d.step > 1 ? `<button type="button" id="lwBack" class="secondary">← Back</button>` : ''}
+        </div>
+        <div class="wiz-ft-r">
+          ${d.step === 4 ? `<button type="button" id="lwSkipExtras" class="secondary">Skip for now →</button>` : ''}
+          ${d.step < 5
+            ? `<button type="button" id="lwNext">${d.step === 4 ? 'Continue →' : 'Next →'}</button>`
+            : `<button type="button" id="lwFinish" ${d.saving ? 'disabled' : ''}>${d.saving ? 'Saving…' : 'Finish & Start Logging'}</button>`}
+        </div>
+      </div>`}
+    </div>`;
+
+  // Wire navigation
+  const gotoStep = n => {
+    llSyncWizardDOM(bd);
+    if(d.step === 1 && n > 1 && !(d.name || '').trim()){
+      d.errMsg = 'Please enter your name first so Lifeline knows who to track for.';
+      llRenderWizard();
+      return;
+    }
+    d.errMsg = '';
+    if(n === 2 && !d.targetsTouched){
+      Object.assign(d, llCalcTargets(d));
+    }
+    d.step = n;
+    llRenderWizard();
+  };
+
+  bd.querySelectorAll('[data-lwstep]').forEach(b => b.onclick = () => gotoStep(+b.dataset.lwstep));
+  bd.querySelector('#lwCloseTop')?.addEventListener('click', llCloseWizard);
+  bd.querySelector('#lwBack')?.addEventListener('click', () => gotoStep(d.step - 1));
+  bd.querySelector('#lwNext')?.addEventListener('click', () => gotoStep(d.step + 1));
+  bd.querySelector('#lwSkipExtras')?.addEventListener('click', () => gotoStep(5));
+  bd.querySelector('#lwFinish')?.addEventListener('click', () => { llSyncWizardDOM(bd); llFinishWizard(); });
+
+  // Done screen buttons
+  if(d.done){
+    bd.querySelector('#lwGoToday')?.addEventListener('click', () => { llCloseWizard(); switchNav('today'); });
+    bd.querySelector('#lwGoCoach')?.addEventListener('click', () => { llCloseWizard(); switchNav('coach'); });
+    bd.querySelector('#lwGoHome')?.addEventListener('click', () => { llCloseWizard(); switchNav('home'); });
+    bd.querySelector('#lwAddAnother')?.addEventListener('click', () => openLifelineWizard({addAnother: true}));
+    return;
+  }
+
+  // Step 1 handlers
+  if(d.step === 1){
+    bd.querySelectorAll('[data-lwunit]').forEach(b => b.onclick = () => {
+      llSyncWizardDOM(bd);
+      const nextU = b.dataset.lwunit;
+      if(nextU === d.units) return;
+      if(nextU === 'metric'){
+        const hIn = (parseFloat(d.heightFt) || 0) * 12 + (parseFloat(d.heightIn) || 0);
+        if(hIn > 0) d.heightCm = String(Math.round(hIn * 2.54));
+        if(d.weightLb) d.weightKg = (parseFloat(d.weightLb) / 2.20462).toFixed(1);
+        if(d.goalWeightLb) d.goalWeightKg = (parseFloat(d.goalWeightLb) / 2.20462).toFixed(1);
+      }else{
+        const hIn = Math.round((parseFloat(d.heightCm) || 0) / 2.54);
+        if(hIn > 0){ d.heightFt = String(Math.floor(hIn / 12)); d.heightIn = String(hIn % 12); }
+        if(d.weightKg) d.weightLb = (parseFloat(d.weightKg) * 2.20462).toFixed(1);
+        if(d.goalWeightKg) d.goalWeightLb = (parseFloat(d.goalWeightKg) * 2.20462).toFixed(1);
+      }
+      d.units = nextU;
+      llRenderWizard();
+    });
+    bd.querySelectorAll('[data-lwsex]').forEach(b => b.onclick = () => {
+      llSyncWizardDOM(bd); d.sex = b.dataset.lwsex; llRenderWizard();
+    });
+  }
+
+  // Step 2 handlers
+  if(d.step === 2){
+    bd.querySelectorAll('[data-lwgoal]').forEach(b => b.onclick = () => {
+      llSyncWizardDOM(bd); d.goalMode = b.dataset.lwgoal; d.targetsTouched = false;
+      Object.assign(d, llCalcTargets(d)); llRenderWizard();
+    });
+    bd.querySelectorAll('[data-lwact]').forEach(b => b.onclick = () => {
+      llSyncWizardDOM(bd); d.activity = b.dataset.lwact; d.targetsTouched = false;
+      Object.assign(d, llCalcTargets(d)); llRenderWizard();
+    });
+    bd.querySelector('#lwRecalc')?.addEventListener('click', () => {
+      d.targetsTouched = false; Object.assign(d, llCalcTargets(d)); llRenderWizard();
+    });
+    bd.querySelectorAll('[data-lwcalnudge]').forEach(b => b.onclick = () => {
+      llSyncWizardDOM(bd);
+      d.calories = Math.max(1000, (d.calories || 2000) + (+b.dataset.lwcalnudge));
+      d.targetsTouched = true;
+      llRenderWizard();
+    });
+    ['lwCal','lwPro','lwCarb','lwFat','lwWater','lwSod'].forEach(id => {
+      bd.querySelector('#' + id)?.addEventListener('change', () => { d.targetsTouched = true; });
+    });
+  }
+
+  // Step 3 handlers
+  if(d.step === 3){
+    bd.querySelectorAll('[data-lwtr]').forEach(chk => chk.onchange = () => {
+      d.track[chk.dataset.lwtr] = chk.checked;
+      chk.closest('.wiz-toggle-card').classList.toggle('on', chk.checked);
+    });
+  }
+
+  // Step 4 handlers (live integration tests!)
+  if(d.step === 4){
+    bd.querySelectorAll('[data-lwtest]').forEach(btn => btn.onclick = async () => {
+      llSyncWizardDOM(bd);
+      const kind = btn.dataset.lwtest;
+      d.testMsg[kind] = {ok: true, text: 'Testing connection…'};
+      llRenderWizard();
+      const payload = {kind};
+      if(kind === 'ollama') payload.url = d.ollamaUrl.trim();
+      if(kind === 'usda') payload.apiKey = d.usdaApiKey.trim();
+      if(kind === 'claude') payload.apiKey = d.anthropicApiKey.trim();
+      if(kind === 'ha'){ payload.url = d.haUrl.trim(); payload.token = d.haToken.trim(); }
+      try{
+        const res = await api('/api/setup/test-integration', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+        if(res.ok){
+          if(kind === 'ollama' && Array.isArray(res.models) && res.models.length){
+            d.ollamaModels = res.models;
+            if(!res.models.includes(d.ollamaModel)) d.ollamaModel = res.models[0];
+          }
+          d.testMsg[kind] = {ok: true, text: res.message || 'Connected!'};
+        }else{
+          d.testMsg[kind] = {ok: false, text: res.error || 'Connection failed.'};
+        }
+      }catch(e){
+        d.testMsg[kind] = {ok: false, text: e.message || 'Could not test connection.'};
+      }
+      if(llWiz && llWiz.step === 4) llRenderWizard();
+    });
+  }
+}
+
+document.getElementById('openSetupWizardBtn')?.addEventListener('click', () => openLifelineWizard({isFirstRun: false}));
+
+loadPeople(localStorage.getItem(LAST_PERSON_KEY)).then(() => { if(location.hash === '#coach') switchNav('coach'); else if(location.hash === '#guide') switchNav('guide'); else if(location.hash === '#week') switchNav('week'); });
 </script>
 <script src="/workout-guide.js"></script>
 </body>

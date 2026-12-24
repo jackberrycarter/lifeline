@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sqlite3
+import tempfile
 import workout_guide
 import ssl
 import uuid
@@ -18,32 +19,126 @@ import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 
-DATA_DIR = os.environ.get("DATA_DIR", "/data")
-STATIC_DIR = os.environ.get("STATIC_DIR", "/static")
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+_DEFAULT_DATA = (
+    "/data"
+    if (os.name != "nt" and os.path.exists("/data"))
+    else os.path.join(_SCRIPT_DIR, "data")
+)
+_DEFAULT_STATIC = (
+    "/static"
+    if (os.name != "nt" and os.path.exists("/static"))
+    else os.path.join(_SCRIPT_DIR, "static")
+)
+_DEFAULT_TLS_DIR = (
+    "/tls"
+    if (os.name != "nt" and os.path.exists("/tls"))
+    else os.path.join(_SCRIPT_DIR, "tls")
+)
+
+DATA_DIR = os.environ.get("DATA_DIR", _DEFAULT_DATA)
+STATIC_DIR = os.environ.get("STATIC_DIR", _DEFAULT_STATIC)
 PORT = int(os.environ.get("PORT", "8420"))
+HOST = os.environ.get("HOST", "0.0.0.0")
 DB_PATH = os.path.join(DATA_DIR, "tracker.db")
 PHOTOS_DIR = os.path.join(DATA_DIR, "photos")
+SETTINGS_PATH = os.path.join(DATA_DIR, "settings.json")
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
-TLS_CERT = os.environ.get("TLS_CERT", "/tls/cert.pem")
-TLS_KEY = os.environ.get("TLS_KEY", "/tls/key.pem")
-USDA_API_KEY = os.environ.get("USDA_API_KEY", "DEMO_KEY")
-HA_URL = os.environ.get("HA_URL", "").rstrip("/")
-HA_TOKEN = os.environ.get("HA_TOKEN", "")
-OLLAMA_URL = os.environ.get("OLLAMA_URL", "").rstrip("/")
-OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "llama3.2:3b")
-# Model used to read photos (nutrition labels). Must be vision-capable --
-# qwen3:8b is not; gemma4 / qwen3.5 are.
-OLLAMA_VISION_MODEL = os.environ.get("OLLAMA_VISION_MODEL", "") or OLLAMA_MODEL
-ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
-ANTHROPIC_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-opus-5-5")
-# The coach (chat, meal parsing for its log cards, label comments, weekly
-# review) runs on Claude Haiku since 2026-11-11 -- gemma4:12b was too weak at
-# conversation. Local Ollama stays as the fallback if the API call fails.
-# Set COACH_MODEL= (empty) in .env to put the coach back on Ollama.
-COACH_MODEL = os.environ.get("COACH_MODEL", "claude-haiku-5-5")
-ANTHROPIC_BASE_URL = os.environ.get(
-    "ANTHROPIC_BASE_URL", "https://api.anthropic.com"
-).rstrip("/")
+TLS_CERT = os.environ.get("TLS_CERT", os.path.join(_DEFAULT_TLS_DIR, "cert.pem"))
+TLS_KEY = os.environ.get("TLS_KEY", os.path.join(_DEFAULT_TLS_DIR, "key.pem"))
+
+_ENV_DEFAULTS = {
+    "USDA_API_KEY": os.environ.get("USDA_API_KEY", "DEMO_KEY"),
+    "HA_URL": os.environ.get("HA_URL", "").rstrip("/"),
+    "HA_TOKEN": os.environ.get("HA_TOKEN", ""),
+    "OLLAMA_URL": os.environ.get("OLLAMA_URL", "").rstrip("/"),
+    "OLLAMA_MODEL": os.environ.get("OLLAMA_MODEL", "llama3.2:3b"),
+    "OLLAMA_VISION_MODEL": os.environ.get("OLLAMA_VISION_MODEL", ""),
+    "ANTHROPIC_API_KEY": os.environ.get("ANTHROPIC_API_KEY", ""),
+    "ANTHROPIC_MODEL": os.environ.get("ANTHROPIC_MODEL", "claude-opus-5-5"),
+    "COACH_MODEL": os.environ.get("COACH_MODEL", "claude-haiku-5-5"),
+    "ANTHROPIC_BASE_URL": os.environ.get(
+        "ANTHROPIC_BASE_URL", "https://api.anthropic.com"
+    ).rstrip("/"),
+}
+
+USDA_API_KEY = _ENV_DEFAULTS["USDA_API_KEY"]
+HA_URL = _ENV_DEFAULTS["HA_URL"]
+HA_TOKEN = _ENV_DEFAULTS["HA_TOKEN"]
+OLLAMA_URL = _ENV_DEFAULTS["OLLAMA_URL"]
+OLLAMA_MODEL = _ENV_DEFAULTS["OLLAMA_MODEL"]
+OLLAMA_VISION_MODEL = _ENV_DEFAULTS["OLLAMA_VISION_MODEL"] or OLLAMA_MODEL
+ANTHROPIC_API_KEY = _ENV_DEFAULTS["ANTHROPIC_API_KEY"]
+ANTHROPIC_MODEL = _ENV_DEFAULTS["ANTHROPIC_MODEL"]
+COACH_MODEL = _ENV_DEFAULTS["COACH_MODEL"]
+ANTHROPIC_BASE_URL = _ENV_DEFAULTS["ANTHROPIC_BASE_URL"]
+
+
+def _read_settings_file():
+    if not os.path.exists(SETTINGS_PATH):
+        return {}
+    try:
+        with open(SETTINGS_PATH, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _apply_runtime_settings():
+    global USDA_API_KEY, HA_URL, HA_TOKEN, OLLAMA_URL, OLLAMA_MODEL
+    global OLLAMA_VISION_MODEL, ANTHROPIC_API_KEY, ANTHROPIC_MODEL, COACH_MODEL
+    saved = _read_settings_file()
+
+    def pick(key):
+        if key in saved and saved[key] is not None:
+            return str(saved[key]).strip()
+        return _ENV_DEFAULTS[key]
+
+    USDA_API_KEY = pick("USDA_API_KEY") or "DEMO_KEY"
+    HA_URL = pick("HA_URL").rstrip("/")
+    HA_TOKEN = pick("HA_TOKEN")
+    OLLAMA_URL = pick("OLLAMA_URL").rstrip("/")
+    OLLAMA_MODEL = pick("OLLAMA_MODEL") or "llama3.2:3b"
+    OLLAMA_VISION_MODEL = pick("OLLAMA_VISION_MODEL") or OLLAMA_MODEL
+    ANTHROPIC_API_KEY = pick("ANTHROPIC_API_KEY")
+    ANTHROPIC_MODEL = pick("ANTHROPIC_MODEL") or _ENV_DEFAULTS["ANTHROPIC_MODEL"]
+    COACH_MODEL = pick("COACH_MODEL")
+
+
+def _write_settings_file(updates):
+    os.makedirs(DATA_DIR, exist_ok=True)
+    cur = _read_settings_file()
+    for k, v in updates.items():
+        if v is None:
+            cur.pop(k, None)
+        else:
+            cur[k] = v
+    fd, tmp = tempfile.mkstemp(dir=DATA_DIR, prefix=".settings-", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(cur, fh, indent=2)
+        fh.flush()
+        os.fsync(fh.fileno())
+    with contextlib.suppress(OSError):
+        os.chmod(tmp, 0o600)
+    os.replace(tmp, SETTINGS_PATH)
+    with contextlib.suppress(OSError):
+        os.chmod(SETTINGS_PATH, 0o600)
+    _apply_runtime_settings()
+
+
+def _public_integrations_status():
+    return {
+        "usdaConfigured": bool(USDA_API_KEY and USDA_API_KEY != "DEMO_KEY"),
+        "haUrl": HA_URL,
+        "haConfigured": bool(HA_URL and HA_TOKEN),
+        "ollamaUrl": OLLAMA_URL,
+        "ollamaModel": OLLAMA_MODEL,
+        "ollamaVisionModel": OLLAMA_VISION_MODEL if OLLAMA_VISION_MODEL != OLLAMA_MODEL else "",
+        "anthropicConfigured": bool(ANTHROPIC_API_KEY),
+        "coachModel": COACH_MODEL,
+        "aiConfigured": bool(OLLAMA_URL or (ANTHROPIC_API_KEY and COACH_MODEL)),
+    }
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 BARCODE_RE = re.compile(r"^[0-9]{6,14}$")
@@ -289,6 +384,14 @@ def init_db():
             standing_id INTEGER NOT NULL,
             date TEXT NOT NULL,
             PRIMARY KEY (person, standing_id, date)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS person_prefs (
+            person TEXT PRIMARY KEY,
+            prefs_json TEXT NOT NULL DEFAULT '{}'
         )
         """
     )
@@ -3164,7 +3267,7 @@ class CoachHandlers:
         self._json(
             {
                 "status": prof["status"] if prof else "new",
-                "ai_configured": bool(OLLAMA_URL),
+                "ai_configured": bool(OLLAMA_URL or (ANTHROPIC_API_KEY and COACH_MODEL)),
                 "intake_done": [k for k in INTAKE_TOPIC_KEYS if p["answers"].get(k)],
                 "intake_total": len(INTAKE_TOPIC_KEYS),
                 "summary": p.get("client_summary"),
@@ -3179,11 +3282,14 @@ class CoachHandlers:
         today = body.get("client_date") or datetime.date.today().isoformat()
         if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", today):
             return self._error("invalid payload")
-        if not OLLAMA_URL:
-            return self._error("local AI isn't configured on this server", 501)
+        if not (OLLAMA_URL or (ANTHROPIC_API_KEY and COACH_MODEL)):
+            return self._error("AI isn't configured on this server yet — open Setup Wizard to connect Ollama or Claude.", 501)
         prof = _coach_load(person)
         if not prof:
             _coach_save(person, "intake", {"answers": {}, "notes": []}, started=today)
+            prof = _coach_load(person)
+        elif prof["status"] == "new":
+            _coach_save(person, "intake", prof["profile"], started=today)
             prof = _coach_load(person)
         try:
             hour = body.get("client_hour")
@@ -3800,6 +3906,12 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self._file(
                 os.path.join(STATIC_DIR, "workout-guide.js"), "application/javascript; charset=utf-8"
             )
+        elif path == "/api/ping":
+            self._json({"lifeline": True, "version": 2})
+        elif path == "/api/setup/status":
+            self.h_get_setup_status()
+        elif path == "/api/person-prefs":
+            self.h_get_person_prefs(qs)
         elif path == "/api/people":
             self.h_get_people()
         elif path == "/api/weight":
@@ -3814,6 +3926,8 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self.h_get_diary(qs)
         elif path == "/api/diary-summary":
             self.h_get_diary_summary(qs)
+        elif path == "/api/diary-week":
+            self.h_get_diary_week(qs)
         elif path == "/api/recent-foods":
             self.h_get_recent_foods(qs)
         elif path == "/api/plan":
@@ -3873,6 +3987,14 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
 
         if path == "/api/people":
             self.h_post_person(body)
+        elif path == "/api/person-prefs":
+            self.h_post_person_prefs(body)
+        elif path == "/api/setup/test-integration":
+            self.h_post_setup_test(body)
+        elif path == "/api/setup/integrations":
+            self.h_post_setup_integrations(body)
+        elif path == "/api/setup/complete":
+            self.h_post_setup_complete(body)
         elif path == "/api/weight":
             self.h_post_weight(body)
         elif path == "/api/weight-photo":
@@ -4005,6 +4127,304 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         else:
             self.send_response(404)
             self.end_headers()
+
+    # ---------- setup wizard & preferences ----------
+    def h_get_setup_status(self):
+        conn = get_db()
+        people = [r["name"] for r in conn.execute("SELECT name FROM people ORDER BY name").fetchall()]
+        conn.close()
+        self._json(
+            {
+                "hasPeople": bool(people),
+                "people": people,
+                "integrations": _public_integrations_status(),
+            }
+        )
+
+    def h_get_person_prefs(self, qs):
+        person = safe_name((qs.get("person") or [""])[0])
+        if not person:
+            return self._error("invalid person")
+        conn = get_db()
+        row = conn.execute(
+            "SELECT prefs_json FROM person_prefs WHERE person=?", (person,)
+        ).fetchone()
+        conn.close()
+        prefs = {}
+        if row and row["prefs_json"]:
+            with contextlib.suppress(json.JSONDecodeError):
+                prefs = json.loads(row["prefs_json"])
+        self._json(prefs)
+
+    def h_post_person_prefs(self, body):
+        person = safe_name(body.get("person", ""))
+        prefs = body.get("prefs")
+        if not person or not isinstance(prefs, dict):
+            return self._error("invalid payload")
+        conn = get_db()
+        conn.execute(
+            "INSERT INTO person_prefs(person, prefs_json) VALUES (?,?) "
+            "ON CONFLICT(person) DO UPDATE SET prefs_json=excluded.prefs_json",
+            (person, json.dumps(prefs)),
+        )
+        conn.commit()
+        conn.close()
+        self._json({"ok": True})
+
+    def h_post_setup_test(self, body):
+        kind = (body.get("kind") or "").strip().lower()
+        if kind == "usda":
+            key = (body.get("apiKey") or "").strip() or USDA_API_KEY
+            if not key:
+                return self._json({"ok": False, "error": "Enter a USDA API key first."})
+            url = (
+                "https://api.nal.usda.gov/fdc/v1/foods/search?query=apple&pageSize=1&api_key="
+                + quote(key)
+            )
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "Lifeline/2.0"})
+                with urllib.request.urlopen(req, timeout=12) as resp:
+                    data = json.loads(resp.read().decode())
+                hits = len(data.get("foods") or [])
+                return self._json(
+                    {
+                        "ok": True,
+                        "message": f"USDA FoodData Central connected! (Search returned {hits} item.)",
+                    }
+                )
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 403):
+                    return self._json({"ok": False, "error": "USDA rejected that API key. Double-check that you copied the full key."})
+                if e.code == 429:
+                    return self._json({"ok": False, "error": "USDA rate limit reached for that key right now."})
+                return self._json({"ok": False, "error": f"USDA returned HTTP {e.code}."})
+            except Exception as e:
+                return self._json({"ok": False, "error": f"Could not reach USDA: {e}"})
+
+        if kind == "ollama":
+            base = (body.get("url") or "").strip().rstrip("/") or OLLAMA_URL
+            if not base or not base.startswith(("http://", "https://")):
+                return self._json({"ok": False, "error": "Enter an Ollama URL starting with http:// or https:// (for example http://localhost:11434)."})
+            try:
+                req = urllib.request.Request(
+                    f"{base}/api/tags", headers={"User-Agent": "Lifeline/2.0"}
+                )
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    data = json.loads(resp.read().decode())
+                models = [m.get("name") for m in (data.get("models") or []) if m.get("name")]
+                msg = (
+                    f"Connected to Ollama! Found {len(models)} installed model(s)."
+                    if models
+                    else "Connected to Ollama, but no models are downloaded yet (run e.g. ollama pull llama3.2:3b)."
+                )
+                return self._json({"ok": True, "models": models, "message": msg})
+            except Exception as e:
+                return self._json({"ok": False, "error": f"Could not reach Ollama at {base}: {e}"})
+
+        if kind == "ha":
+            base = (body.get("url") or "").strip().rstrip("/") or HA_URL
+            tok = (body.get("token") or "").strip() or HA_TOKEN
+            if not base or not base.startswith(("http://", "https://")):
+                return self._json({"ok": False, "error": "Enter your Home Assistant URL (for example http://homeassistant.local:8123)."})
+            if not tok:
+                return self._json({"ok": False, "error": "Paste a Long-Lived Access Token from Home Assistant."})
+            try:
+                req = urllib.request.Request(
+                    f"{base}/api/states/todo.shopping_list",
+                    headers={
+                        "Authorization": f"Bearer {tok}",
+                        "User-Agent": "Lifeline/2.0",
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    resp.read()
+                return self._json(
+                    {
+                        "ok": True,
+                        "message": "Connected to Home Assistant and found your shopping list!",
+                    }
+                )
+            except urllib.error.HTTPError as e:
+                if e.code == 401:
+                    return self._json({"ok": False, "error": "Home Assistant rejected that token."})
+                if e.code == 404:
+                    return self._json(
+                        {
+                            "ok": True,
+                            "message": "Connected to Home Assistant! (Enable the built-in Shopping List integration in HA so Lifeline can push groceries.)",
+                        }
+                    )
+                return self._json({"ok": False, "error": f"Home Assistant returned HTTP {e.code}."})
+            except Exception as e:
+                return self._json({"ok": False, "error": f"Could not reach Home Assistant at {base}: {e}"})
+
+        if kind == "claude":
+            key = (body.get("apiKey") or "").strip() or ANTHROPIC_API_KEY
+            if not key:
+                return self._json({"ok": False, "error": "Paste an Anthropic API key first."})
+            try:
+                req = urllib.request.Request(
+                    f"{ANTHROPIC_BASE_URL}/v1/models",
+                    headers={
+                        "x-api-key": key,
+                        "anthropic-version": "2023-06-01",
+                        "User-Agent": "Lifeline/2.0",
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=12) as resp:
+                    resp.read()
+                return self._json({"ok": True, "message": "Anthropic API key verified!"})
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 403):
+                    return self._json({"ok": False, "error": "Anthropic rejected that API key."})
+                return self._json({"ok": False, "error": f"Anthropic returned HTTP {e.code}."})
+            except Exception as e:
+                return self._json({"ok": False, "error": f"Could not reach Anthropic: {e}"})
+
+        return self._error("unknown integration kind")
+
+    def h_post_setup_integrations(self, body):
+        updates = {}
+        if body.get("clearUsdaKey"):
+            updates["USDA_API_KEY"] = "DEMO_KEY"
+        elif "usdaApiKey" in body and str(body["usdaApiKey"]).strip():
+            updates["USDA_API_KEY"] = str(body["usdaApiKey"]).strip()
+
+        if "ollamaUrl" in body:
+            updates["OLLAMA_URL"] = str(body["ollamaUrl"] or "").strip().rstrip("/")
+        if "ollamaModel" in body and str(body["ollamaModel"] or "").strip():
+            updates["OLLAMA_MODEL"] = str(body["ollamaModel"]).strip()
+        if "ollamaVisionModel" in body:
+            updates["OLLAMA_VISION_MODEL"] = str(body["ollamaVisionModel"] or "").strip()
+
+        if body.get("clearHa"):
+            updates["HA_URL"] = ""
+            updates["HA_TOKEN"] = ""
+        else:
+            if "haUrl" in body:
+                updates["HA_URL"] = str(body["haUrl"] or "").strip().rstrip("/")
+            if "haToken" in body and str(body["haToken"]).strip():
+                updates["HA_TOKEN"] = str(body["haToken"]).strip()
+
+        if body.get("clearAnthropicKey"):
+            updates["ANTHROPIC_API_KEY"] = ""
+        elif "anthropicApiKey" in body and str(body["anthropicApiKey"]).strip():
+            updates["ANTHROPIC_API_KEY"] = str(body["anthropicApiKey"]).strip()
+        if "coachModel" in body:
+            updates["COACH_MODEL"] = str(body["coachModel"] or "").strip()
+
+        _write_settings_file(updates)
+        self._json({"ok": True, "integrations": _public_integrations_status()})
+
+    def h_post_setup_complete(self, body):
+        raw_name = (body.get("person") or "").strip()
+        person = safe_name(re.sub(r"[^A-Za-z0-9_-]", "", raw_name))
+        if not person:
+            return self._error("Please enter a valid name (letters, numbers, - or _).")
+
+        today = body.get("client_date") or datetime.date.today().isoformat()
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", today):
+            today = datetime.date.today().isoformat()
+
+        conn = get_db()
+        conn.execute("INSERT OR IGNORE INTO people(name) VALUES (?)", (person,))
+
+        # Starting weight (optional)
+        start_lb = num(body.get("current_weight_lb"), None)
+        if start_lb and 0 < start_lb < 1000:
+            conn.execute(
+                "INSERT INTO weight_entries(person, date, lb) VALUES (?,?,?) "
+                "ON CONFLICT(person, date) DO UPDATE SET lb=excluded.lb",
+                (person, today, round(start_lb, 1)),
+            )
+
+        # Merge goals so re-running never wipes existing micronutrients/meal splits
+        existing_row = conn.execute(
+            f"SELECT {', '.join(self.GOAL_COLS + self.GOAL_TEXT_COLS)} FROM goals WHERE person=?",
+            (person,),
+        ).fetchone()
+        merged = dict(existing_row) if existing_row else {}
+        incoming_goals = body.get("goals") or {}
+        for c in self.GOAL_COLS:
+            if c in incoming_goals and incoming_goals[c] is not None:
+                merged[c] = num(incoming_goals[c])
+            else:
+                merged.setdefault(c, 0)
+        for c in self.GOAL_TEXT_COLS:
+            if c in incoming_goals and incoming_goals[c] is not None:
+                merged[c] = str(incoming_goals[c]).strip()[:500]
+            else:
+                merged.setdefault(c, "")
+
+        cols = self.GOAL_COLS + self.GOAL_TEXT_COLS
+        vals = tuple(merged[c] for c in cols)
+        placeholders = ",".join("?" * len(cols))
+        update_clause = ", ".join(f"{c}=excluded.{c}" for c in cols)
+        conn.execute(
+            f"INSERT INTO goals(person, {', '.join(cols)}) VALUES (?,{placeholders}) "
+            f"ON CONFLICT(person) DO UPDATE SET {update_clause}",
+            (person,) + vals,
+        )
+
+        # Save per-person tracking prefs & wizard answers
+        prefs = body.get("prefs") if isinstance(body.get("prefs"), dict) else {}
+        prefs["setup_complete"] = True
+        conn.execute(
+            "INSERT INTO person_prefs(person, prefs_json) VALUES (?,?) "
+            "ON CONFLICT(person) DO UPDATE SET prefs_json=excluded.prefs_json",
+            (person, json.dumps(prefs)),
+        )
+        conn.commit()
+        conn.close()
+
+        # Pre-populate AI Coach profile with wizard answers (only filling blanks
+        # so an already-completed Coach intake is never overwritten)
+        prof_row = _coach_load(person)
+        status = prof_row["status"] if prof_row else "new"
+        profile = prof_row["profile"] if prof_row else {"answers": {}, "notes": []}
+        profile.setdefault("answers", {})
+        profile.setdefault("notes", [])
+
+        sex = (prefs.get("sex") or "").lower()
+        if sex in ("male", "female"):
+            profile["sex"] = sex
+        goal_wt = num(prefs.get("goal_weight_lb"), None)
+        if goal_wt and 0 < goal_wt < 1000:
+            profile["goal_weight_lb"] = round(goal_wt, 1)
+        act = (prefs.get("activity_level") or "").lower()
+        if act in ACTIVITY_FACTORS:
+            profile["activity_level"] = act
+
+        age = int(merged.get("age") or 0)
+        h_in = float(merged.get("height_in") or 0)
+        basics_parts = []
+        if sex in ("male", "female"):
+            basics_parts.append(f"Sex: {sex}")
+        if age > 0:
+            basics_parts.append(f"age {age}")
+        if h_in > 0:
+            ft, rem = divmod(round(h_in), 12)
+            basics_parts.append(f"height {ft}'{rem}\" ({round(h_in, 1)} in)")
+        if start_lb and start_lb > 0:
+            basics_parts.append(f"starting weight {round(start_lb, 1)} lb")
+        if basics_parts and not profile["answers"].get("basics"):
+            profile["answers"]["basics"] = ", ".join(basics_parts) + "."
+
+        goal_mode = prefs.get("goal_mode") or "maintain"
+        goal_parts = []
+        if goal_mode == "lose":
+            goal_parts.append("Main goal: lose weight steadily")
+        elif goal_mode == "gain":
+            goal_parts.append("Main goal: build strength / gain weight")
+        else:
+            goal_parts.append("Main goal: maintain weight and eat better")
+        if goal_wt and goal_wt > 0:
+            goal_parts.append(f"target weight {round(goal_wt, 1)} lb")
+        if goal_parts and not profile["answers"].get("goal"):
+            profile["answers"]["goal"] = "; ".join(goal_parts) + "."
+
+        _coach_save(person, status, profile)
+        self._json({"ok": True, "person": person})
 
     # ---------- people ----------
     def h_get_people(self):
@@ -4370,6 +4790,119 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
                 }
                 for r in rows
             ]
+        )
+
+    def h_get_diary_week(self, qs):
+        person = safe_name((qs.get("person") or [""])[0])
+        start = (qs.get("start") or [""])[0]
+        end = (qs.get("end") or [""])[0]
+        if not person or not start or not end:
+            return self._error("invalid params")
+        try:
+            start_d = datetime.date.fromisoformat(start)
+            end_d = datetime.date.fromisoformat(end)
+        except ValueError:
+            return self._error("invalid date")
+        span = (end_d - start_d).days
+        if span < 0 or span > 31:
+            return self._error("invalid date range")
+
+        food_cols = ["calories", "protein", "carbs", "fat"] + NUTRIENT_COLS
+        sum_sql = ", ".join(f"SUM(COALESCE({c}, 0)) AS {c}" for c in food_cols)
+
+        conn = get_db()
+        diary_rows = conn.execute(
+            f"SELECT date, COUNT(*) AS entry_count, COUNT(DISTINCT meal) AS meal_count, {sum_sql} "
+            "FROM diary_entries WHERE person=? AND date >= ? AND date <= ? "
+            "GROUP BY date",
+            (person, start, end),
+        ).fetchall()
+        water_rows = conn.execute(
+            "SELECT date, COALESCE(oz, 0) AS oz FROM water_entries "
+            "WHERE person=? AND date >= ? AND date <= ?",
+            (person, start, end),
+        ).fetchall()
+        ex_rows = conn.execute(
+            "SELECT date, COUNT(*) AS sessions, "
+            "SUM(COALESCE(duration_min, 0)) AS duration_min, "
+            "SUM(COALESCE(calories_burned, 0)) AS calories_burned "
+            "FROM exercise_entries WHERE person=? AND date >= ? AND date <= ? "
+            "GROUP BY date",
+            (person, start, end),
+        ).fetchall()
+        conn.close()
+
+        diary_map = {r["date"]: dict(r) for r in diary_rows}
+        water_map = {r["date"]: float(r["oz"] or 0) for r in water_rows}
+        ex_map = {r["date"]: dict(r) for r in ex_rows}
+
+        days = []
+        totals = {k: 0.0 for k in food_cols + ["net_carbs", "water_oz", "exercise_kcal", "exercise_min"]}
+        totals["entry_count"] = 0
+        totals["exercise_sessions"] = 0
+        logged_days = 0
+        water_days = 0
+        exercise_days = 0
+
+        for offset in range(span + 1):
+            d_str = (start_d + datetime.timedelta(days=offset)).isoformat()
+            dr = diary_map.get(d_str)
+            er = ex_map.get(d_str)
+            w_oz = water_map.get(d_str, 0.0)
+            entry_count = int(dr["entry_count"]) if dr else 0
+            meal_count = int(dr["meal_count"]) if dr else 0
+            ex_sessions = int(er["sessions"]) if er else 0
+            ex_min = float(er["duration_min"] or 0.0) if er else 0.0
+            ex_kcal = float(er["calories_burned"] or 0.0) if er else 0.0
+
+            day_obj = {
+                "date": d_str,
+                "entry_count": entry_count,
+                "meal_count": meal_count,
+                "water_oz": w_oz,
+                "exercise_sessions": ex_sessions,
+                "exercise_min": ex_min,
+                "exercise_kcal": ex_kcal,
+            }
+            for c in food_cols:
+                val = float(dr[c] or 0.0) if dr else 0.0
+                day_obj[c] = val
+                totals[c] += val
+            net_carbs = day_obj["carbs"] - day_obj["fiber"]
+            day_obj["net_carbs"] = net_carbs
+            totals["net_carbs"] += net_carbs
+            totals["water_oz"] += w_oz
+            totals["exercise_kcal"] += ex_kcal
+            totals["exercise_min"] += ex_min
+            totals["entry_count"] += entry_count
+            totals["exercise_sessions"] += ex_sessions
+
+            if entry_count > 0:
+                logged_days += 1
+            if w_oz > 0:
+                water_days += 1
+            if ex_sessions > 0:
+                exercise_days += 1
+            days.append(day_obj)
+
+        averages = {}
+        for c in food_cols + ["net_carbs"]:
+            averages[c] = (totals[c] / logged_days) if logged_days > 0 else 0.0
+        averages["water_oz"] = (totals["water_oz"] / water_days) if water_days > 0 else 0.0
+        averages["exercise_kcal"] = (totals["exercise_kcal"] / exercise_days) if exercise_days > 0 else 0.0
+        averages["exercise_min"] = (totals["exercise_min"] / exercise_days) if exercise_days > 0 else 0.0
+
+        self._json(
+            {
+                "start": start,
+                "end": end,
+                "days": days,
+                "totals": totals,
+                "averages": averages,
+                "logged_days": logged_days,
+                "water_days": water_days,
+                "exercise_days": exercise_days,
+            }
         )
 
     # ---------- meal planning ----------
@@ -6523,13 +7056,15 @@ def _normalize_off(product, barcode):
 
 
 if __name__ == "__main__":
+    os.makedirs(DATA_DIR, exist_ok=True)
+    _apply_runtime_settings()
     init_db()
-    httpd = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    httpd = ThreadingHTTPServer((HOST, PORT), Handler)
     if os.path.exists(TLS_CERT) and os.path.exists(TLS_KEY):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(TLS_CERT, TLS_KEY)
         httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
-        print(f"tracker serving HTTPS on :{PORT}, db={DB_PATH}")
+        print(f"Lifeline serving HTTPS on https://{HOST}:{PORT}, db={DB_PATH}")
     else:
-        print(f"tracker serving HTTP (no cert found) on :{PORT}, db={DB_PATH}")
+        print(f"Lifeline serving HTTP on http://{HOST}:{PORT}, db={DB_PATH}")
     httpd.serve_forever()

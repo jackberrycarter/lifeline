@@ -8,6 +8,56 @@ and it can use a local LLM instead of a paid API.
 
 *(Companion to [Cashline](https://github.com/jackberrycarter/cashline), a self-hosted personal budget tracker.)*
 
+## Easy Install (Windows 11, Linux, or Docker)
+
+Lifeline is pure Python with zero third-party packages — no Docker required on
+Windows or Linux, and a built-in **5-Step First-Run Setup Wizard** walks you
+through your profile (name, height, weight, goal), calculates your daily
+calorie/macro/water targets, lets you toggle which health tabs you want, and
+lets you live-test optional extras (Ollama local AI, USDA key, Claude Coach,
+or Home Assistant) right in your browser without editing config files.
+
+### Windows 11 (Recommended — no Docker, no browser cert warnings)
+
+**Option A — One-line PowerShell install:** Press `Win + X`, pick **Terminal**,
+paste this, and hit Enter:
+
+```powershell
+irm https://raw.githubusercontent.com/jackberrycarter/lifeline/main/install-windows.ps1 | iex
+```
+
+**Option B — Download & double-click:** Click **Code → Download ZIP** above,
+extract it, and double-click **`Install-Lifeline.bat`**.
+
+The installer installs Python automatically if you don't have it yet, sets
+Lifeline to run quietly in the background on login (with Start Menu shortcuts
+and an Uninstaller), and opens the Setup Wizard straight in your browser at
+`http://localhost:8420`. By default it stays on **this PC only** (zero
+firewall popups), with an optional yes/no prompt during install if you also
+want phones on your home Wi-Fi to connect.
+
+### Linux / macOS
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jackberrycarter/lifeline/main/install.sh | bash
+```
+
+Sets up a background service (`systemd --user`, no `sudo` needed), leaves any
+existing health database untouched, and prints the link to open the Setup Wizard.
+
+### Docker Compose (optional — great for NAS/servers or LAN HTTPS)
+
+```bash
+git clone https://github.com/jackberrycarter/lifeline.git
+cd lifeline
+docker compose up -d --build
+```
+
+Then visit `http://<host>:8420` (or run `./generate-cert.sh <your-hostname-or-IP>`
+first if you want HTTPS for phone camera barcode scanning over your LAN).
+
+---
+
 ## Why this exists
 
 I wanted a MyFitnessPal-style tracker without the subscription, the ads, or
@@ -20,9 +70,18 @@ own, not something to hide.
 
 ## What it does
 
-- **Food logging** against USDA FoodData Central and Open Food Facts (with
-  manual barcode lookup), "Describe a meal" plain-language parsing, saved
-  custom foods, and one-tap **Saved meal combos**
+- **First-run Setup Wizard & household profiles:** Fresh installs walk new
+  users through name, height, weight, goal, auto-calculated daily targets,
+  which health tabs to show, and live-tested optional integrations — plus
+  pre-filling the AI Coach profile so it doesn't re-ask your basics and letting
+  you add partners or family members in one click. Re-openable anytime from the
+  **Setup Wizard** button
+- **Food logging & full Week view:** Log against USDA FoodData Central and
+  Open Food Facts (with barcode lookup), "Describe a meal" plain-language
+  parsing, saved custom foods, and one-tap **Saved meal combos** — plus a
+  dedicated **Week** tab (and "View full week →" button on Today) showing all
+  7 days side-by-side with weekly totals, daily averages, and a full
+  macro/micronutrient breakdown table
 - **Full macro + micronutrient tracking**, water, and **exercise** (with
   built-in MET estimates for bodyweight/calisthenics, stretching, kettlebell,
   treadmill, lifting, cardio, custom activities, and one-tap "Repeat last
@@ -64,19 +123,22 @@ coaching language — never to do arithmetic you're supposed to trust. That
 split is what makes an AI-assisted health app usable for something like a
 diabetic diet instead of being a toy that occasionally lies to you.
 
-## Running it
+## Running with Docker & TLS (advanced)
 
-Needs Docker and Docker Compose. Everything else is optional.
+Needs Docker and Docker Compose. Everything else is optional — and you can
+now configure Ollama, Claude, Home Assistant, and USDA keys directly inside the
+browser **Setup Wizard** (saved to `data/settings.json`), or via `.env`:
 
 ```bash
-cp .env.example .env        # fill in whatever you want (see comments inside)
+cp .env.example .env        # optional — or configure inside the Setup Wizard
 ./generate-cert.sh <your-hostname-or-IP> [more SANs...]
 docker compose up -d --build
 ```
 
-Then visit `https://<host>:8420`. It uses a self-signed TLS cert out of the
-box so your browser will show a one-time warning per device — that's expected
-(or put it behind your own reverse proxy / Tailscale cert).
+Then visit `https://<host>:8420`. It uses a self-signed TLS cert when `tls/`
+is populated so phone cameras can scan barcodes over LAN (your browser will
+show a one-time warning per device — or put it behind your own reverse proxy
+or Tailscale cert). Without `tls/`, Lifeline serves plain HTTP cleanly.
 
 ### Optional pieces
 
