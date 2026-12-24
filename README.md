@@ -1,5 +1,7 @@
 # Lifeline
 
+**[View Full-Screen Screenshot Gallery](https://jackberrycarter.github.io/lifeline/)**
+
 A self-hosted nutrition, fitness, and health tracker — the kind of thing a
 $20/mo app sells you, except it's yours, it runs on hardware you already own,
 and it can use a local LLM instead of a paid API.
