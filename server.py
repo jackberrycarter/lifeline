@@ -3906,6 +3906,14 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self._file(
                 os.path.join(STATIC_DIR, "workout-guide.js"), "application/javascript; charset=utf-8"
             )
+        elif path.startswith("/exercises/") and path.endswith(".webp"):
+            slug = path[len("/exercises/"):-len(".webp")]
+            if re.match(r"^[a-z0-9_]+$", slug):
+                self._file(
+                    os.path.join(STATIC_DIR, "exercises", f"{slug}.webp"), "image/webp"
+                )
+            else:
+                self._error("not found", 404)
         elif path == "/api/ping":
             self._json({"lifeline": True, "version": 2})
         elif path == "/api/setup/status":

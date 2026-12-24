@@ -873,6 +873,11 @@
             </button>`).join('')}</div>`
         : '';
 
+      const imgHtml = `<img class="wg-art-img" src="/exercises/${wgEsc(c.icon || 'warmup')}.webp" alt="${wgEsc(c.title)}" loading="lazy">`;
+      const artContent = c.is_meditation
+        ? `<div class="wg-art-img-frame">${imgHtml}</div>${pacerHtml}`
+        : imgHtml;
+
       return `
         <article class="wg-card ${isDone ? 'is-done' : ''}">
           <div style="display:flex; flex-direction:column; gap:11px;">
@@ -883,7 +888,7 @@
               </div>
               ${actionBtns}
             </div>
-            <div class="wg-art">${svg}${pacerHtml}</div>
+            <div class="wg-art ${c.is_meditation ? 'wg-art-meditation' : ''}">${artContent}</div>
             <ul class="wg-cues">${(c.cues || []).map(x => `<li>${wgEsc(x)}</li>`).join('')}</ul>
             ${chipsHtml}
             ${stoicHtml}

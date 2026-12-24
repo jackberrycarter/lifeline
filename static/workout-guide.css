@@ -303,15 +303,40 @@
 .wg-badge-logged { background: rgba(31, 143, 84, 0.24); color: var(--accent2); border: 1px solid rgba(127, 224, 176, 0.45); margin-left: 6px; }
 
 .wg-art {
-  background: var(--panel2);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 10px;
+  background: #ffffff;
+  border: 2px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
   display: flex;
   align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 190px;
+}
+.wg-art.wg-art-meditation {
+  background: var(--panel2);
+  border: 1.5px solid var(--border);
   justify-content: space-around;
-  gap: 10px;
-  min-height: 148px;
+  padding: 10px 14px;
+}
+.wg-art-img-frame {
+  background: #ffffff;
+  border-radius: 12px;
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.wg-art-img {
+  display: block;
+  max-height: 205px;
+  max-width: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.wg-art-meditation .wg-art-img {
+  max-height: 175px;
 }
 .wg-art svg {
   width: 100%;
