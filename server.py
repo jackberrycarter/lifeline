@@ -8,18 +8,31 @@ import datetime
 import difflib
 import json
 import os
+import py_compile
 import re
+import shutil
 import sqlite3
+import subprocess
+import sys
 import tempfile
+import threading
+import time
 import workout_guide
 import ssl
 import uuid
 import urllib.request
 import urllib.error
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+VERSION_PATH = os.path.join(_SCRIPT_DIR, "version.json")
+UPDATE_REPO = os.environ.get("LIFELINE_UPDATE_REPO", "jackberrycarter/lifeline").strip()
+UPDATE_BRANCH = os.environ.get("LIFELINE_UPDATE_BRANCH", "main").strip()
+UPDATE_BASE_URL = os.environ.get("LIFELINE_UPDATE_BASE_URL", "").strip().rstrip("/")
+_UPDATE_LOCK = threading.Lock()
+_BOOT_ID = uuid.uuid4().hex[:10]
 _DEFAULT_DATA = (
     "/data"
     if (os.name != "nt" and os.path.exists("/data"))
@@ -139,6 +152,113 @@ def _public_integrations_status():
         "coachModel": COACH_MODEL,
         "aiConfigured": bool(OLLAMA_URL or (ANTHROPIC_API_KEY and COACH_MODEL)),
     }
+
+def _read_local_version():
+    try:
+        with open(VERSION_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+            if isinstance(data, dict):
+                return data
+    except (OSError, ValueError):
+        pass
+    return {"version": "0.0.0", "released": "", "summary": ""}
+
+
+def _parse_version_tuple(ver):
+    parts = []
+    for tok in str(ver or "0").split("."):
+        m = re.match(r"(\d+)", tok.strip())
+        parts.append(int(m.group(1)) if m else 0)
+    return tuple(parts) or (0,)
+
+
+def _is_in_docker():
+    if os.environ.get("LIFELINE_IN_DOCKER") == "1":
+        return True
+    return os.path.exists("/.dockerenv")
+
+
+def _can_self_update():
+    return (
+        os.access(_SCRIPT_DIR, os.W_OK)
+        and os.access(os.path.join(_SCRIPT_DIR, "server.py"), os.W_OK)
+        and os.access(STATIC_DIR, os.W_OK)
+    )
+
+
+def _schedule_restart():
+    """Spawn a detached restart helper and exit so the new server.py takes over."""
+    def _do_restart():
+        time.sleep(0.45)
+        try:
+            if os.name != "nt" and os.environ.get("LIFELINE_SYSTEMD") == "1":
+                # Running under systemd --user lifeline.service: ask systemd to restart us cleanly
+                subprocess.Popen(
+                    ["systemctl", "--user", "restart", "lifeline.service"],
+                    start_new_session=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                time.sleep(0.2)
+                os._exit(0)
+
+            parent_dir = os.path.dirname(_SCRIPT_DIR)
+            if os.name == "nt":
+                start_vbs = os.path.join(parent_dir, "Start-Lifeline.vbs")
+                if os.path.isfile(start_vbs):
+                    cmd = ["wscript.exe", start_vbs]
+                    cwd = parent_dir
+                else:
+                    cmd = [sys.executable, os.path.abspath(__file__)]
+                    cwd = _SCRIPT_DIR
+                helper = (
+                    "import subprocess, time, sys; time.sleep(1.0); "
+                    "subprocess.Popen(sys.argv[2:], cwd=sys.argv[1], "
+                    "creationflags=0x08000000 | 0x00000200 | 0x00000008, "
+                    "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)"
+                )
+                subprocess.Popen(
+                    [sys.executable, "-c", helper, cwd, *cmd],
+                    creationflags=0x08000000 | 0x00000200 | 0x00000008,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            else:
+                pid_file = os.path.join(parent_dir, "lifeline.pid")
+                log_file = os.path.join(parent_dir, "lifeline.log")
+                helper = (
+                    "import os, subprocess, sys, time; time.sleep(1.0); "
+                    "cwd, pid_f, log_f = sys.argv[1], sys.argv[2], sys.argv[3]; "
+                    "cmd = sys.argv[4:]; "
+                    "out = open(log_f, 'ab') if os.path.exists(log_f) else subprocess.DEVNULL; "
+                    "p = subprocess.Popen(cmd, cwd=cwd, start_new_session=True, "
+                    "stdin=subprocess.DEVNULL, stdout=out, stderr=out); "
+                    "os.path.exists(pid_f) and open(pid_f, 'w').write(str(p.pid) + '\\n')"
+                )
+                subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-c",
+                        helper,
+                        _SCRIPT_DIR,
+                        pid_file,
+                        log_file,
+                        sys.executable,
+                        os.path.abspath(__file__),
+                    ],
+                    start_new_session=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+        finally:
+            os._exit(0)
+
+    t = threading.Thread(target=_do_restart, daemon=True)
+    t.start()
+
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 BARCODE_RE = re.compile(r"^[0-9]{6,14}$")
@@ -427,6 +547,7 @@ def init_db():
     add_column_if_missing("goals", "conditions", "TEXT")
     add_column_if_missing("goals", "eat_back_exercise", "INTEGER NOT NULL DEFAULT 0")
     add_column_if_missing("weight_entries", "photo_filename", "TEXT")
+    add_column_if_missing("people", "theme", "TEXT")
     conn.commit()
     conn.close()
     os.makedirs(PHOTOS_DIR, exist_ok=True)
@@ -3915,13 +4036,22 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             else:
                 self._error("not found", 404)
         elif path == "/api/ping":
-            self._json({"lifeline": True, "version": 2})
+            self._json({
+                "lifeline": True,
+                "version": 2,
+                "app_version": _read_local_version().get("version", "0.0.0"),
+                "boot_id": _BOOT_ID,
+            })
+        elif path == "/api/update/check":
+            self.h_get_update_check()
         elif path == "/api/setup/status":
             self.h_get_setup_status()
         elif path == "/api/person-prefs":
             self.h_get_person_prefs(qs)
         elif path == "/api/people":
             self.h_get_people()
+        elif path == "/api/theme":
+            self.h_get_theme(qs)
         elif path == "/api/weight":
             self.h_get_weight(qs)
         elif path == "/api/weight-photo":
@@ -3995,6 +4125,10 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
 
         if path == "/api/people":
             self.h_post_person(body)
+        elif path == "/api/theme":
+            self.h_post_theme(body)
+        elif path == "/api/update/apply":
+            self.h_post_update_apply(body)
         elif path == "/api/person-prefs":
             self.h_post_person_prefs(body)
         elif path == "/api/setup/test-integration":
@@ -4450,6 +4584,174 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         conn.commit()
         conn.close()
         self._json({"ok": True})
+
+    # ---------- theme ----------
+    ALLOWED_THEMES = {"midnight", "gta6", "emerald", "amber", "crimson", "daylight"}
+
+    def h_get_theme(self, qs):
+        person = safe_name((qs.get("person") or [""])[0])
+        if not person:
+            return self._error("invalid person")
+        conn = get_db()
+        row = conn.execute(
+            "SELECT theme FROM people WHERE name=?", (person,)
+        ).fetchone()
+        conn.close()
+        theme = (row["theme"] if row and row["theme"] else "midnight")
+        if theme not in self.ALLOWED_THEMES:
+            theme = "midnight"
+        self._json({"theme": theme})
+
+    def h_post_theme(self, body):
+        person = safe_name(body.get("person", ""))
+        theme = (body.get("theme") or "").strip().lower()
+        if not person or theme not in self.ALLOWED_THEMES:
+            return self._error("invalid theme")
+        conn = get_db()
+        conn.execute("INSERT OR IGNORE INTO people(name) VALUES (?)", (person,))
+        conn.execute("UPDATE people SET theme=? WHERE name=?", (theme, person))
+        conn.commit()
+        conn.close()
+        self._json({"ok": True, "theme": theme})
+
+    # ---------- self-updater ----------
+    def h_get_update_check(self):
+        local = _read_local_version()
+        cur_ver = str(local.get("version") or "0.0.0")
+        in_docker = _is_in_docker()
+        can_update = (not in_docker) and _can_self_update()
+        ver_url = (
+            f"{UPDATE_BASE_URL}/version.json"
+            if UPDATE_BASE_URL
+            else f"https://raw.githubusercontent.com/{UPDATE_REPO}/{UPDATE_BRANCH}/version.json"
+        )
+        req = urllib.request.Request(
+            ver_url,
+            headers={"User-Agent": "Lifeline-Updater/1.0", "Cache-Control": "no-cache"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                remote = json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:
+            return self._json({
+                "ok": False,
+                "error": f"Could not reach GitHub to check for updates ({exc})",
+                "current_version": cur_ver,
+                "in_docker": in_docker,
+                "can_self_update": can_update,
+                "repo_url": f"https://github.com/{UPDATE_REPO}",
+            })
+        latest_ver = str(remote.get("version") or "0.0.0")
+        avail = _parse_version_tuple(latest_ver) > _parse_version_tuple(cur_ver)
+        self._json({
+            "ok": True,
+            "current_version": cur_ver,
+            "latest_version": latest_ver,
+            "update_available": avail,
+            "released": str(remote.get("released") or ""),
+            "summary": str(remote.get("summary") or ""),
+            "in_docker": in_docker,
+            "can_self_update": can_update,
+            "repo_url": f"https://github.com/{UPDATE_REPO}",
+        })
+
+    def h_post_update_apply(self, body):
+        if _is_in_docker():
+            return self._error(
+                "Lifeline is running in Docker. Update with: git pull && docker compose up -d --build",
+                400,
+            )
+        if not _can_self_update():
+            return self._error(
+                "App folder is not writable — run the Lifeline installer/updater script instead.",
+                403,
+            )
+        if not _UPDATE_LOCK.acquire(blocking=False):
+            return self._error("An update is already in progress.", 409)
+
+        staging = None
+        try:
+            zip_url = (
+                f"{UPDATE_BASE_URL}/archive.zip"
+                if UPDATE_BASE_URL
+                else f"https://github.com/{UPDATE_REPO}/archive/refs/heads/{UPDATE_BRANCH}.zip"
+            )
+            staging = tempfile.mkdtemp(prefix="lifeline-update-")
+            zip_path = os.path.join(staging, "lifeline.zip")
+            req = urllib.request.Request(
+                zip_url,
+                headers={"User-Agent": "Lifeline-Updater/1.0"},
+            )
+            with urllib.request.urlopen(req, timeout=45) as resp, open(zip_path, "wb") as out:
+                shutil.copyfileobj(resp, out)
+
+            extract_dir = os.path.join(staging, "extract")
+            os.makedirs(extract_dir, exist_ok=True)
+            extract_real = os.path.realpath(extract_dir)
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                for member in zf.infolist():
+                    target = os.path.realpath(os.path.join(extract_real, member.filename))
+                    if target != extract_real and not target.startswith(extract_real + os.sep):
+                        raise ValueError("Unsafe path in update archive")
+                    zf.extract(member, extract_real)
+
+            roots = [
+                os.path.join(extract_real, d)
+                for d in os.listdir(extract_real)
+                if os.path.isdir(os.path.join(extract_real, d))
+            ]
+            if len(roots) == 1 and os.path.isfile(os.path.join(roots[0], "server.py")):
+                src_root = roots[0]
+            elif os.path.isfile(os.path.join(extract_real, "server.py")):
+                src_root = extract_real
+            else:
+                raise ValueError("Update archive did not contain Lifeline files")
+
+            staged_server = os.path.join(src_root, "server.py")
+            staged_wg = os.path.join(src_root, "workout_guide.py")
+            staged_index = os.path.join(src_root, "static", "index.html")
+            if not (os.path.isfile(staged_server) and os.path.isfile(staged_index)):
+                raise ValueError("Update archive is missing required files")
+
+            # Verify Python syntax before touching live files
+            py_compile.compile(staged_server, doraise=True)
+            if os.path.isfile(staged_wg):
+                py_compile.compile(staged_wg, doraise=True)
+
+            # Keep one rolling backup of server.py, then apply updated app files
+            # (DATA_DIR is never touched)
+            live_server = os.path.join(_SCRIPT_DIR, "server.py")
+            if os.path.isfile(live_server):
+                shutil.copy2(live_server, os.path.join(_SCRIPT_DIR, "server.py.prev"))
+
+            for fname in ("server.py", "workout_guide.py", "version.json"):
+                src_f = os.path.join(src_root, fname)
+                if os.path.isfile(src_f):
+                    shutil.copy2(src_f, os.path.join(_SCRIPT_DIR, fname))
+
+            src_static = os.path.join(src_root, "static")
+            if os.path.isdir(src_static):
+                os.makedirs(STATIC_DIR, exist_ok=True)
+                shutil.copytree(src_static, STATIC_DIR, dirs_exist_ok=True)
+
+            new_ver = _read_local_version().get("version", "")
+            self._json({
+                "ok": True,
+                "restarting": True,
+                "new_version": new_ver,
+                "boot_id": _BOOT_ID,
+            })
+            try:
+                self.wfile.flush()
+            except Exception:
+                pass
+            _schedule_restart()
+        except Exception as exc:
+            _UPDATE_LOCK.release()
+            return self._error(f"Update failed: {exc}", 500)
+        finally:
+            if staging and os.path.isdir(staging):
+                shutil.rmtree(staging, ignore_errors=True)
 
     # ---------- weight ----------
     def h_get_weight(self, qs):

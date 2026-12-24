@@ -56,6 +56,27 @@ docker compose up -d --build
 Then visit `http://<host>:8420` (or run `./generate-cert.sh <your-hostname-or-IP>`
 first if you want HTTPS for phone camera barcode scanning over your LAN).
 
+## Updating Lifeline
+
+Your health database, progress photos, and settings live in a separate data
+folder and are **never overwritten** during an update.
+
+- **Inside the app (easiest):** Click **↻ Updates** in the top bar → **Update
+  now**. Lifeline downloads the latest release from GitHub, verifies the files,
+  restarts itself, and reloads your browser. *(It only checks GitHub when you
+  click the button — never in the background.)*
+- **Windows Start Menu:** Click **Start → Lifeline → Update Lifeline**.
+- **Linux / macOS:** Run `~/.local/share/lifeline/update.sh`, or re-run the
+  one-line install command above.
+- **Upgrading from an older install (before the Updates button existed):** Just
+  re-run the one-line Windows PowerShell or Linux install command once. It
+  detects your existing install, preserves your network setting without asking
+  again, and adds the new in-app **Updates** button and Start Menu updater.
+- **Docker Compose:** `git pull && docker compose up -d --build`
+- **With an AI coding assistant:** Just ask it to update Lifeline from
+  `https://github.com/jackberrycarter/lifeline` — re-running the installer on
+  an existing install is completely non-interactive.
+
 ---
 
 ## Why this exists
@@ -109,6 +130,10 @@ own, not something to hide.
   interview, sets targets, pops up confirmable one-tap cards to log meals or
   workouts from chat, reads nutrition-label photos, and runs weekly reviews
   (runs on local Ollama, or optionally Claude with automatic Ollama fallback)
+- **6 built-in color themes & clean grouped navigation** — switch per-person
+  between GTA VI (Vice), Midnight, Emerald, Sunset, Redline, and Daylight, with
+  a streamlined top bar (`Home`, `Diary`, `Workout`, `Health`, `Trends`,
+  `Coach`) and one-click in-app updates
 - **Desktop 16:9 widescreen layout** that still adapts cleanly to smaller
   windows, plus consistency streaks and badges (deliberately *not* tied to
   food as a reward)

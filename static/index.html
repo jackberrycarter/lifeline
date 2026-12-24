@@ -5,22 +5,117 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lifeline</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+CiAgPHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iNyIgZmlsbD0iIzEyMTUxYSIvPgogIDxwYXRoIGQ9Ik00IDE4aDQuNWwyLjItOCA0IDE1IDMtMTEgMiA0aDguMyIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNWViMGZmIiBzdHJva2Utd2lkdGg9IjIuNiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+Cjwvc3ZnPgo=">
+<script>
+  try {
+    var _p = localStorage.getItem('wt_last_person') || '';
+    var _t = (_p && localStorage.getItem('lifeline_theme_' + _p)) || localStorage.getItem('lifeline_theme_last');
+    if (_t) document.documentElement.dataset.theme = _t;
+  } catch (e) {}
+</script>
 <style>
   :root{
     color-scheme: dark;
     --bg:#12151a; --panel:#1b1f27; --panel2:#232935; --border:#2c3340;
-    --text:#f1f4f8; --muted:#98a2b3; --accent:#5eb0ff; --accent2:#7fe0b0;
+    --text:#f1f4f8; --muted:#98a2b3; --nav-muted:#b5bfd0;
+    --accent:#5eb0ff; --accent2:#7fe0b0; --on-accent:#0b1520;
     --danger:#ff6b6b; --grid:#333c4a; --warn:#ffb84d;
+    --accent-soft:rgba(94,176,255,0.14);
+    --accent-soft-2:rgba(94,176,255,0.08);
+    --accent-glow:rgba(94,176,255,0.35);
+    --hero-bg:linear-gradient(135deg, rgba(94,176,255,0.14), rgba(127,224,176,0.07));
+    --btn-bg:var(--accent);
+    --top-stripe:transparent;
+    --page-glow:none;
+    --brand-bg:none;
+    --brand-color:var(--text);
+    --row-hover:rgba(255,255,255,0.03);
+  }
+  html[data-theme="gta6"]{
+    color-scheme: dark;
+    --bg:#0e081a; --panel:#171029; --panel2:#22183c; --border:#3b2963;
+    --text:#faf5ff; --muted:#bfb1dc; --nav-muted:#d5c8ee;
+    --accent:#ff4fa3; --accent2:#2de2e6; --on-accent:#13071f;
+    --danger:#ff5c77; --grid:#36255c; --warn:#ff9e44;
+    --accent-soft:rgba(255,79,163,0.17);
+    --accent-soft-2:rgba(255,79,163,0.09);
+    --accent-glow:rgba(255,79,163,0.45);
+    --hero-bg:linear-gradient(135deg, rgba(255,79,163,0.20) 0%, rgba(255,158,68,0.12) 52%, rgba(45,226,230,0.12) 100%);
+    --btn-bg:linear-gradient(135deg, #ff4fa3 0%, #ff8a3d 100%);
+    --top-stripe:linear-gradient(90deg, #ff4fa3 0%, #ff8a3d 48%, #2de2e6 100%);
+    --page-glow:
+      radial-gradient(ellipse 75% 320px at 14% -60px, rgba(255,79,163,0.22), transparent 72%),
+      radial-gradient(ellipse 65% 280px at 88% -40px, rgba(45,226,230,0.16), transparent 70%);
+    --brand-bg:linear-gradient(90deg, #ff5db1 0%, #ff9e44 55%, #2de2e6 100%);
+    --brand-color:transparent;
+    --row-hover:rgba(255,79,163,0.06);
+  }
+  html[data-theme="emerald"]{
+    color-scheme: dark;
+    --bg:#0c1512; --panel:#13211c; --panel2:#1b2e27; --border:#294339;
+    --text:#f0faf5; --muted:#97b8ab; --nav-muted:#b5d1c6;
+    --accent:#34d399; --accent2:#a3e635; --on-accent:#062118;
+    --danger:#ff6b7a; --grid:#2a4238; --warn:#fbbf24;
+    --accent-soft:rgba(52,211,153,0.15);
+    --accent-soft-2:rgba(52,211,153,0.08);
+    --accent-glow:rgba(52,211,153,0.38);
+    --hero-bg:linear-gradient(135deg, rgba(52,211,153,0.16), rgba(163,230,53,0.08));
+    --top-stripe:linear-gradient(90deg, #10b981, #a3e635);
+    --page-glow:radial-gradient(ellipse 70% 260px at 15% -60px, rgba(52,211,153,0.14), transparent 70%);
+  }
+  html[data-theme="amber"]{
+    color-scheme: dark;
+    --bg:#15110e; --panel:#201a16; --panel2:#2b231d; --border:#42352c;
+    --text:#fdf7f0; --muted:#bba899; --nav-muted:#d5c3b5;
+    --accent:#f59e0b; --accent2:#fb7185; --on-accent:#1d1204;
+    --danger:#ff6b6b; --grid:#3f3229; --warn:#fb923c;
+    --accent-soft:rgba(245,158,11,0.16);
+    --accent-soft-2:rgba(245,158,11,0.08);
+    --accent-glow:rgba(245,158,11,0.40);
+    --hero-bg:linear-gradient(135deg, rgba(245,158,11,0.17), rgba(251,113,133,0.09));
+    --top-stripe:linear-gradient(90deg, #f59e0b, #fb7185);
+    --page-glow:radial-gradient(ellipse 70% 260px at 18% -60px, rgba(245,158,11,0.15), transparent 70%);
+  }
+  html[data-theme="crimson"]{
+    color-scheme: dark;
+    --bg:#120d10; --panel:#1c1519; --panel2:#271d22; --border:#3f2d36;
+    --text:#fbf2f5; --muted:#b89ea9; --nav-muted:#d4bec8;
+    --accent:#ff4d6d; --accent2:#60a5fa; --on-accent:#1a060b;
+    --danger:#ff6b6b; --grid:#3c2a33; --warn:#fbbf24;
+    --accent-soft:rgba(255,77,109,0.16);
+    --accent-soft-2:rgba(255,77,109,0.08);
+    --accent-glow:rgba(255,77,109,0.42);
+    --hero-bg:linear-gradient(135deg, rgba(255,77,109,0.17), rgba(96,165,250,0.08));
+    --top-stripe:linear-gradient(90deg, #ff4d6d, #60a5fa);
+    --page-glow:radial-gradient(ellipse 70% 260px at 18% -60px, rgba(255,77,109,0.15), transparent 70%);
+  }
+  html[data-theme="daylight"]{
+    color-scheme: light;
+    --bg:#f3f5f9; --panel:#ffffff; --panel2:#eef2f7; --border:#d5dde8;
+    --text:#111827; --muted:#526072; --nav-muted:#3d4a5c;
+    --accent:#2563eb; --accent2:#059669; --on-accent:#ffffff;
+    --danger:#dc2626; --grid:#d8e0eb; --warn:#d97706;
+    --accent-soft:rgba(37,99,235,0.12);
+    --accent-soft-2:rgba(37,99,235,0.06);
+    --accent-glow:rgba(37,99,235,0.28);
+    --hero-bg:linear-gradient(135deg, rgba(37,99,235,0.10), rgba(5,150,105,0.06));
+    --top-stripe:linear-gradient(90deg, #2563eb, #059669);
+    --row-hover:rgba(15,23,42,0.03);
   }
   *{box-sizing:border-box}
   body{
     margin:0; font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;
-    background:var(--bg); color:var(--text); font-size:16px;
+    background-color:var(--bg); background-image:var(--page-glow); background-repeat:no-repeat;
+    color:var(--text); font-size:16px; min-height:100vh;
   }
-  .wrap{width:100%; max-width:none; margin:0 auto; padding:20px 32px 60px}
-  h1{font-size:1.5rem; margin:0 0 4px}
+  body::before{
+    content:''; display:block; height:3px; width:100%; background:var(--top-stripe);
+    position:sticky; top:0; z-index:40;
+  }
+  .wrap{width:100%; max-width:none; margin:0 auto; padding:18px 32px 60px}
+  h1{font-size:1.65rem; margin:0; letter-spacing:-0.02em; font-weight:800}
   .sub{color:var(--muted); margin:0 0 18px; font-size:0.9rem}
   .card{background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:18px; margin-bottom:16px}
+  html[data-theme="gta6"] .card{box-shadow:0 8px 28px rgba(4,1,12,0.42)}
   .row{display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end}
   label{display:block; font-size:0.8rem; color:var(--muted); margin-bottom:6px}
   input[type=number], input[type=date], input[type=text]{
@@ -30,25 +125,110 @@
   input:focus, select:focus{outline:2px solid var(--accent); border-color:var(--accent)}
   .field{flex:1; min-width:120px}
   button{
-    background:var(--accent); color:#0b1520; border:none; border-radius:8px;
-    padding:10px 16px; font-size:0.92rem; font-weight:600; cursor:pointer;
+    background:var(--btn-bg); color:var(--on-accent); border:none; border-radius:8px;
+    padding:10px 16px; font-size:0.92rem; font-weight:700; cursor:pointer;
   }
   button:hover{filter:brightness(1.08)}
-  button.secondary{background:var(--panel2); color:var(--text); border:1px solid var(--border)}
-  button.danger{background:var(--panel2); color:var(--danger); border:1px solid var(--border)}
-  select{background:var(--panel2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:10px}
+  button.secondary{background:var(--panel2); color:var(--text); border:1px solid var(--border); font-weight:600}
+  button.danger{background:var(--panel2); color:var(--danger); border:1px solid var(--border); font-weight:600}
+  select{background:var(--panel2); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:10px; font-size:0.95rem}
   .tabs{display:flex; gap:8px; margin-bottom:16px; flex-wrap:wrap}
   .tab{
     padding:8px 16px; border-radius:999px; background:var(--panel2); color:var(--muted);
     cursor:pointer; border:1px solid var(--border); font-size:0.9rem; font-weight:600;
   }
-  .tab.active{background:var(--accent); color:#0b1520; border-color:var(--accent)}
-  .navtabs{display:flex; gap:8px; margin-bottom:20px; border-bottom:1px solid var(--border); padding-bottom:0}
-  .navtab{
-    padding:10px 18px; cursor:pointer; color:var(--muted); font-weight:600; font-size:0.95rem;
-    border-bottom:2px solid transparent; margin-bottom:-1px;
+  .tab.active{background:var(--btn-bg); color:var(--on-accent); border-color:var(--accent)}
+  /* ---- app header & clean grouped navigation ---- */
+  .app-header{
+    display:flex; align-items:center; justify-content:space-between;
+    gap:16px; flex-wrap:wrap; margin-bottom:16px;
   }
-  .navtab.active{color:var(--accent); border-bottom-color:var(--accent)}
+  .brand-lockup{display:flex; align-items:center; gap:11px; cursor:pointer; user-select:none}
+  .brand-icon{
+    width:36px; height:36px; border-radius:10px; background:var(--panel2);
+    border:1px solid var(--border); display:flex; align-items:center; justify-content:center;
+    flex:0 0 auto;
+  }
+  html[data-theme="gta6"] .brand-icon{
+    border-color:var(--accent); box-shadow:0 0 16px rgba(255,79,163,0.32);
+  }
+  .brand-icon svg{width:22px; height:22px; display:block}
+  .brand-title{
+    font-size:1.72rem; font-weight:900; letter-spacing:-0.025em; line-height:1;
+    color:var(--brand-color);
+    background:var(--brand-bg);
+    -webkit-background-clip:text; background-clip:text;
+  }
+  html:not([data-theme="gta6"]) .brand-title{color:var(--text); background:none; -webkit-background-clip:border-box; background-clip:border-box}
+  .brand-badge{
+    display:none; font-size:0.72rem; font-weight:800; letter-spacing:0.08em;
+    text-transform:uppercase; padding:3px 8px; border-radius:999px;
+    background:var(--accent-soft); color:var(--accent2); border:1px solid rgba(45,226,230,0.4);
+  }
+  html[data-theme="gta6"] .brand-badge{display:inline-flex; align-items:center}
+  .header-controls{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+  .ctrl-pill{
+    display:inline-flex; align-items:center; gap:7px;
+    background:var(--panel); border:1px solid var(--border); border-radius:10px;
+    padding:4px 6px 4px 12px;
+  }
+  .ctrl-pill label{margin:0; font-size:0.84rem; font-weight:600; color:var(--muted); white-space:nowrap}
+  .ctrl-pill select{
+    border:none; background:var(--panel2); padding:6px 10px; border-radius:7px;
+    font-size:0.94rem; font-weight:600; color:var(--text); cursor:pointer;
+  }
+  .ctrl-pill select:focus{outline:2px solid var(--accent)}
+  .header-goals-btn{
+    display:inline-flex; align-items:center; gap:7px;
+    background:var(--panel); color:var(--text); border:1px solid var(--border);
+    border-radius:10px; padding:10px 15px; font-size:0.94rem; font-weight:700;
+    cursor:pointer; transition:border-color .15s, background .15s, color .15s;
+  }
+  .header-goals-btn:hover{border-color:var(--accent); background:var(--panel2); filter:none}
+  .header-goals-btn.active{
+    background:var(--btn-bg); color:var(--on-accent); border-color:var(--accent);
+    box-shadow:0 0 14px var(--accent-glow);
+  }
+  .nav-shell{margin-bottom:20px}
+  .navtabs{
+    display:flex; gap:6px; border-bottom:1px solid var(--border);
+    overflow-x:auto; scrollbar-width:none; padding-bottom:0;
+  }
+  .navtabs::-webkit-scrollbar{display:none}
+  .navtab{
+    padding:12px 20px; cursor:pointer; color:var(--nav-muted); font-weight:700;
+    font-size:1.03rem; letter-spacing:-0.01em; white-space:nowrap;
+    border-bottom:3px solid transparent; border-radius:10px 10px 0 0;
+    margin-bottom:-1px; transition:color .15s, background .15s, border-color .15s;
+    user-select:none;
+  }
+  .navtab:hover{color:var(--text); background:var(--accent-soft-2)}
+  .navtab.active{
+    color:var(--accent); border-bottom-color:var(--accent);
+    background:var(--accent-soft-2);
+  }
+  html[data-theme="gta6"] .navtab.active{
+    text-shadow:0 0 14px rgba(255,79,163,0.45);
+  }
+  .subnav{
+    display:flex; gap:8px; flex-wrap:wrap; align-items:center;
+    padding:12px 0 2px;
+  }
+  .subnav.hidden{display:none !important}
+  .subtab{
+    padding:8px 18px; border-radius:999px; cursor:pointer; user-select:none;
+    background:var(--panel); border:1px solid var(--border);
+    color:var(--nav-muted); font-size:0.95rem; font-weight:700;
+    transition:border-color .15s, background .15s, color .15s;
+  }
+  .subtab:hover{border-color:var(--accent); color:var(--text)}
+  .subtab.active{
+    background:var(--btn-bg); color:var(--on-accent); border-color:var(--accent);
+  }
+  @media (max-width: 720px){
+    .wrap{padding:14px 16px 56px}
+    .navtab{padding:11px 15px; font-size:0.98rem}
+  }
   .stats{display:flex; gap:24px; flex-wrap:wrap; margin-bottom:14px}
   .stat{min-width:90px}
   .stat .v{font-size:1.3rem; font-weight:700}
@@ -103,7 +283,7 @@
   .goal-row .l{color:var(--muted)}
   .finder-tabs{display:flex; gap:8px; margin-bottom:12px}
   .finder-tab{padding:6px 14px; border-radius:8px; background:var(--panel2); color:var(--muted); cursor:pointer; font-size:0.85rem; border:1px solid var(--border)}
-  .finder-tab.active{background:var(--accent); color:#0b1520}
+  .finder-tab.active{background:var(--btn-bg); color:var(--on-accent); border-color:var(--accent)}
   .food-result{display:flex; justify-content:space-between; align-items:center; padding:8px; border-radius:8px; cursor:pointer; border:1px solid var(--border); margin-bottom:6px}
   .food-result:hover{border-color:var(--accent)}
   .food-result .meta{font-size:0.78rem; color:var(--muted)}
@@ -120,7 +300,7 @@
     background:var(--panel); border:1px solid var(--border); color:var(--muted); font-size:0.78rem;
     cursor:pointer; user-select:none;
   }
-  .day-chip.selected{background:var(--accent); color:#0b1520; border-color:var(--accent); font-weight:700}
+  .day-chip.selected{background:var(--btn-bg); color:var(--on-accent); border-color:var(--accent); font-weight:700}
   .exercise-item{display:flex; justify-content:space-between; padding:7px 0; border-bottom:1px solid var(--border); font-size:0.9rem}
   .more-toggle{color:var(--accent); font-size:0.82rem; cursor:pointer; margin-top:10px; display:inline-block}
   .section-label{font-size:0.78rem; color:var(--muted); text-transform:uppercase; font-weight:700; margin:14px 0 6px}
@@ -133,14 +313,14 @@
     background:var(--panel2);
   }
   .wiz-option:hover{border-color:var(--accent)}
-  .wiz-option.selected{border-color:var(--accent); background:rgba(94,176,255,0.12)}
+  .wiz-option.selected{border-color:var(--accent); background:var(--accent-soft)}
   .wiz-option .t{font-weight:600}
   .wiz-option .d{color:var(--muted); font-size:0.8rem; margin-top:2px}
   .wiz-nav{display:flex; justify-content:space-between; margin-top:18px}
   .wiz-review-row{display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--border); font-size:0.92rem}
   .wiz-review-row .v{font-weight:700}
   .chat-msg{max-width:82%; padding:10px 14px; border-radius:14px; margin-bottom:8px; font-size:0.9rem; white-space:pre-wrap; line-height:1.4}
-  .chat-msg.user{background:var(--accent); color:#0b1520; margin-left:auto}
+  .chat-msg.user{background:var(--btn-bg); color:var(--on-accent); margin-left:auto}
   .chat-msg.assistant{background:var(--panel2); color:var(--text); margin-right:auto}
   .plan-cal-wrap{overflow-x:auto}
   .plan-calendar{display:grid; grid-template-columns:52px repeat(7,minmax(108px,1fr)); gap:1px; background:var(--border); border-radius:10px; overflow:hidden; min-width:820px}
@@ -162,9 +342,10 @@
   .standing-row-info:hover strong{color:var(--accent)}
 
   .home-hero{
-    background:linear-gradient(135deg, rgba(94,176,255,0.14), rgba(127,224,176,0.07));
+    background:var(--hero-bg);
     border-color:var(--border);
   }
+  html[data-theme="gta6"] .home-hero{border-color:rgba(255,79,163,0.45)}
   .home-greeting{font-size:1.4rem; font-weight:700}
   .home-date{color:var(--muted); font-size:0.92rem; margin-top:2px}
   .quick-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(130px,1fr)); gap:12px; margin-bottom:20px}
@@ -301,12 +482,12 @@
     transition:border-color .15s ease, transform .15s ease, background .15s ease;
   }
   .week-day-card:hover{border-color:var(--accent); transform:translateY(-2px); background:var(--panel2)}
-  .week-day-card.is-today{border-color:var(--accent); box-shadow:0 0 0 1px rgba(94,176,255,0.35)}
+  .week-day-card.is-today{border-color:var(--accent); box-shadow:0 0 0 1px var(--accent-glow)}
   .week-day-head{display:flex; justify-content:space-between; align-items:flex-start; gap:6px}
   .week-day-name{font-size:1.08rem; font-weight:700; line-height:1.15}
   .week-day-date{font-size:0.86rem; color:var(--muted); margin-top:2px}
   .week-today-pill{
-    background:var(--accent); color:#0b1520; font-size:0.72rem; font-weight:800;
+    background:var(--btn-bg); color:var(--on-accent); font-size:0.72rem; font-weight:800;
     padding:2px 8px; border-radius:999px; letter-spacing:.03em; flex:0 0 auto;
   }
   .week-cal-block{padding-bottom:8px; border-bottom:1px solid var(--border)}
@@ -357,10 +538,10 @@
   table.week-table th.wk-day-th:hover .wk-th-dow{color:var(--accent)}
   table.week-table th.wk-day-th .wk-th-dt{font-size:0.8rem; color:var(--muted); font-weight:500}
   table.week-table td.wk-day-td{cursor:pointer; transition:background .12s}
-  table.week-table tbody tr:hover td{background:rgba(255,255,255,0.03)}
+  table.week-table tbody tr:hover td{background:var(--row-hover)}
   table.week-table tbody tr:hover td:first-child{background:var(--panel2)}
-  table.week-table td.wk-day-td:hover{background:rgba(94,176,255,0.14) !important}
-  table.week-table .wk-col-today{background:rgba(94,176,255,0.08)}
+  table.week-table td.wk-day-td:hover{background:var(--accent-soft) !important}
+  table.week-table .wk-col-today{background:var(--accent-soft-2)}
   table.week-table th.wk-col-today .wk-th-dow{color:var(--accent)}
   table.week-table .wk-col-total, table.week-table .wk-col-avg{
     font-weight:700; border-left:1px solid var(--border);
@@ -483,38 +664,79 @@
     .wiz-st{justify-content:center; padding:7px 4px}
     .wiz-grid2, .wiz-grid3, .wiz-grid4, .wiz-sum-grid{grid-template-columns:1fr}
   }
+  /* ---- Updates Modal ---- */
+  .upd-dialog{max-width:540px}
+  .upd-ver-row{
+    display:flex; justify-content:space-between; align-items:center; gap:12px;
+    background:var(--panel2); border:1px solid var(--border); border-radius:10px;
+    padding:12px 14px; margin-bottom:12px; font-size:0.95rem;
+  }
+  .upd-notes{
+    background:var(--panel2); border-left:3px solid var(--accent); border-radius:8px;
+    padding:12px 14px; margin:12px 0; font-size:0.95rem; line-height:1.45;
+  }
+  .upd-safe{color:var(--accent2); font-size:0.9rem; margin:10px 0 4px}
+  .upd-cmd{
+    display:flex; align-items:center; gap:8px; background:var(--bg);
+    border:1px solid var(--border); border-radius:8px; padding:10px 12px;
+    font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:0.88rem;
+    margin:10px 0; overflow-x:auto;
+  }
+  .upd-cmd code{flex:1; white-space:nowrap}
 </style>
 <link rel="stylesheet" href="/workout-guide.css">
 </head>
 <body>
 <div class="wrap">
-  <h1>Lifeline</h1>
-
-  <div class="person-row">
-    <label for="personSelect" style="margin:0">Tracking for</label>
-    <select id="personSelect"></select>
-    <div id="newPersonWrap">
-      <input type="text" id="newPersonName" placeholder="Name" style="width:140px">
-      <button id="newPersonConfirm" class="secondary">Create</button>
-      <button id="newPersonCancel" class="secondary">Cancel</button>
+  <header class="app-header">
+    <div class="brand-lockup" id="brandHomeBtn" title="Go to Home">
+      <div class="brand-icon" aria-hidden="true">
+        <svg viewBox="0 0 32 32" fill="none">
+          <path d="M3 17h5l2.6-9 4.4 16 3.4-12 2.3 5H29" stroke="var(--accent)" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <h1 class="brand-title">Lifeline</h1>
+      <span class="brand-badge">VICE</span>
     </div>
-    <button id="openSetupWizardBtn" class="secondary wiz-open-btn" title="Open the guided Setup Wizard for profile, targets, and optional integrations">Setup Wizard</button>
-  </div>
 
-  <div class="navtabs">
-    <div class="navtab active" data-view="home">Home</div>
-    <div class="navtab" data-view="coach">Coach</div>
-    <div class="navtab" data-view="today">Today</div>
-    <div class="navtab" data-view="week">Week</div>
-    <div class="navtab" data-view="plan">Plan</div>
-    <div class="navtab" data-view="workout">Workout</div>
-    <div class="navtab" data-view="guide">Visual Guide</div>
-    <div class="navtab" data-view="weight">Weight</div>
-    <div class="navtab" data-view="trends">Trends</div>
-    <div class="navtab" data-view="goals">Goals</div>
-    <div class="navtab" data-view="medical">Medical info</div>
-    <div class="navtab" data-view="sleep">Sleep</div>
-  </div>
+    <div class="header-controls">
+      <div class="ctrl-pill">
+        <label for="personSelect">Tracking</label>
+        <select id="personSelect" aria-label="Tracking for"></select>
+      </div>
+      <div id="newPersonWrap">
+        <input type="text" id="newPersonName" placeholder="Name" style="width:140px">
+        <button id="newPersonConfirm" class="secondary">Create</button>
+        <button id="newPersonCancel" class="secondary">Cancel</button>
+      </div>
+      <div class="ctrl-pill">
+        <label for="themeSelect">Theme</label>
+        <select id="themeSelect" aria-label="Color theme">
+          <option value="gta6">GTA VI (Vice)</option>
+          <option value="midnight">Midnight</option>
+          <option value="emerald">Emerald</option>
+          <option value="amber">Sunset</option>
+          <option value="crimson">Redline</option>
+          <option value="daylight">Daylight</option>
+        </select>
+      </div>
+      <button type="button" class="header-goals-btn" id="goalsHeaderBtn">🎯 Goals</button>
+      <button type="button" class="header-goals-btn" id="openSetupWizardBtn" title="Open the guided Setup Wizard for profile, targets, and optional integrations">⚙️ Setup</button>
+      <button type="button" class="header-goals-btn" id="checkUpdatesBtn" title="Check GitHub for Lifeline updates">↻ Updates</button>
+    </div>
+  </header>
+
+  <nav class="nav-shell" aria-label="Main navigation">
+    <div class="navtabs">
+      <div class="navtab active" data-group="home" data-view="home">Home</div>
+      <div class="navtab" data-group="diary" data-view="today">Diary</div>
+      <div class="navtab" data-group="workout" data-view="workout">Workout</div>
+      <div class="navtab" data-group="health" data-view="weight">Health</div>
+      <div class="navtab" data-group="trends" data-view="trends">Trends</div>
+      <div class="navtab" data-group="coach" data-view="coach">Coach</div>
+    </div>
+    <div class="subnav hidden" id="subnavBar" aria-label="Section views"></div>
+  </nav>
 
   <!-- HOME VIEW -->
   <div id="view-home">
@@ -1356,31 +1578,77 @@ function showNewPersonInput(){
   newPersonName.focus();
 }
 
+const THEME_STORAGE_PREFIX = 'lifeline_theme_';
+const themeSelect = document.getElementById('themeSelect');
+const VALID_THEMES = ['gta6', 'midnight', 'emerald', 'amber', 'crimson', 'daylight'];
+
+function applyTheme(themeId){
+  const t = VALID_THEMES.includes(themeId) ? themeId : 'midnight';
+  document.documentElement.dataset.theme = t;
+  if(themeSelect) themeSelect.value = t;
+  try {
+    localStorage.setItem('lifeline_theme_last', t);
+    if(currentPerson) localStorage.setItem(THEME_STORAGE_PREFIX + currentPerson, t);
+  } catch(e){}
+}
+
+async function loadTheme(person){
+  if(!person) return;
+  try {
+    const cached = localStorage.getItem(THEME_STORAGE_PREFIX + person);
+    if(cached) applyTheme(cached);
+  } catch(e){}
+  try {
+    const res = await api(`/api/theme?person=${encodeURIComponent(person)}`);
+    if(res && res.theme) applyTheme(res.theme);
+  } catch(e){}
+}
+
+if(themeSelect){
+  themeSelect.addEventListener('change', async () => {
+    const t = themeSelect.value;
+    applyTheme(t);
+    if(currentPerson){
+      try {
+        await api('/api/theme', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({person: currentPerson, theme: t})
+        });
+      } catch(e){}
+    }
+    const label = themeSelect.options[themeSelect.selectedIndex]?.textContent || t;
+    toast('Theme: ' + label);
+  });
+}
+
 let currentPersonPrefs = {};
+function isViewAllowedByPrefs(view){
+  const tr = currentPersonPrefs && currentPersonPrefs.track;
+  if(!tr) return true;
+  if(view === 'workout' || view === 'guide') return tr.workout !== false;
+  if(view === 'sleep') return tr.sleep !== false;
+  if(view === 'medical') return (tr.bp !== false || tr.glucose !== false || tr.meds !== false);
+  return true;
+}
+
 function applyPersonPrefs(prefs){
   currentPersonPrefs = prefs || {};
-  const tr = currentPersonPrefs.track;
-  // Existing users without saved prefs keep every tab visible
-  const showWorkout = !tr || tr.workout !== false;
-  const showSleep = !tr || tr.sleep !== false;
-  const showMedical = !tr || (tr.bp !== false || tr.glucose !== false || tr.meds !== false);
-  const toggleTab = (view, show) => {
-    const tab = document.querySelector(`.navtab[data-view="${view}"]`);
-    if(tab) tab.classList.toggle('hidden', !show);
-  };
-  toggleTab('workout', showWorkout);
-  toggleTab('guide', showWorkout);
-  toggleTab('sleep', showSleep);
-  toggleTab('medical', showMedical);
+  const showWorkout = isViewAllowedByPrefs('workout');
+  const workoutTab = document.querySelector('.navtab[data-group="workout"]');
+  if(workoutTab) workoutTab.classList.toggle('hidden', !showWorkout);
   const qaGuide = document.querySelector('.quick-card[data-action="visual-guide"]');
   if(qaGuide) qaGuide.classList.toggle('hidden', !showWorkout);
+  if(typeof currentNavView !== 'undefined' && currentNavView){
+    renderSubnav(VIEW_TO_GROUP[currentNavView] || null, currentNavView);
+  }
 }
 
 async function switchPerson(person){
   currentPerson = person;
   localStorage.setItem(LAST_PERSON_KEY, person);
-  const [,,, , , prefs] = await Promise.all([
-    loadWeight(), loadGoals(), refreshToday(), renderMyFoods(), renderRecentFoods(),
+  const [,,,, , , prefs] = await Promise.all([
+    loadTheme(person), loadWeight(), loadGoals(), refreshToday(), renderMyFoods(), renderRecentFoods(),
     api(`/api/person-prefs?person=${encodeURIComponent(person)}`).catch(() => ({}))
   ]);
   applyPersonPrefs(prefs);
@@ -1463,8 +1731,46 @@ document.getElementById('newPersonCancel').addEventListener('click', () => {
 
 // ---------- nav ----------
 const NAV_VIEWS = ['home','coach','today','week','plan','workout','guide','weight','trends','goals','medical','sleep'];
+const NAV_GROUPS = {
+  home:    [{view:'home', label:'Home'}],
+  diary:   [{view:'today', label:'Today'}, {view:'week', label:'Week'}, {view:'plan', label:'Meal Plan'}],
+  workout: [{view:'workout', label:'Schedule'}, {view:'guide', label:'Visual Guide'}],
+  health:  [{view:'weight', label:'Weight'}, {view:'medical', label:'Medical'}, {view:'sleep', label:'Sleep'}],
+  trends:  [{view:'trends', label:'Trends'}],
+  coach:   [{view:'coach', label:'Coach'}],
+};
+const VIEW_TO_GROUP = {};
+Object.entries(NAV_GROUPS).forEach(([g, items]) => items.forEach(it => { VIEW_TO_GROUP[it.view] = g; }));
+const subnavBar = document.getElementById('subnavBar');
+const goalsHeaderBtn = document.getElementById('goalsHeaderBtn');
+let currentNavView = 'home';
+
+function renderSubnav(group, activeView){
+  if(!subnavBar) return;
+  const raw = NAV_GROUPS[group] || [];
+  const items = raw.filter(it => isViewAllowedByPrefs(it.view));
+  if(!items.length || items.length <= 1){
+    subnavBar.classList.add('hidden');
+    subnavBar.innerHTML = '';
+    return;
+  }
+  subnavBar.classList.remove('hidden');
+  subnavBar.innerHTML = items.map(it =>
+    `<div class="subtab${it.view === activeView ? ' active' : ''}" data-view="${it.view}">${it.label}</div>`
+  ).join('');
+  subnavBar.querySelectorAll('.subtab').forEach(st => {
+    st.addEventListener('click', () => switchNav(st.dataset.view));
+  });
+}
+
 function switchNav(view){
-  document.querySelectorAll('.navtab').forEach(t => t.classList.toggle('active', t.dataset.view === view));
+  currentNavView = view;
+  const group = VIEW_TO_GROUP[view] || null;
+  document.querySelectorAll('.navtab').forEach(t => {
+    t.classList.toggle('active', Boolean(group) && t.dataset.group === group);
+  });
+  if(goalsHeaderBtn) goalsHeaderBtn.classList.toggle('active', view === 'goals');
+  renderSubnav(group, view);
   NAV_VIEWS.forEach(v => {
     document.getElementById('view-'+v).classList.toggle('hidden', v !== view);
   });
@@ -1483,6 +1789,10 @@ function switchNav(view){
 document.querySelectorAll('.navtab').forEach(nt => {
   nt.addEventListener('click', () => switchNav(nt.dataset.view));
 });
+if(goalsHeaderBtn){
+  goalsHeaderBtn.addEventListener('click', () => switchNav('goals'));
+}
+document.getElementById('brandHomeBtn')?.addEventListener('click', () => switchNav('home'));
 
 // ---------- home quick actions ----------
 document.querySelectorAll('[data-action]').forEach(card => {
@@ -6201,6 +6511,189 @@ function llRenderWizard(){
 }
 
 document.getElementById('openSetupWizardBtn')?.addEventListener('click', () => openLifelineWizard({isFirstRun: false}));
+
+// ---------- Updates Modal & One-Click Self-Updater ----------
+let _updModalEl = null;
+function closeUpdatesModal(){
+  if(_updModalEl){ _updModalEl.remove(); _updModalEl = null; }
+}
+
+function ensureUpdatesModal(){
+  if(_updModalEl) return _updModalEl;
+  const bd = document.createElement('div');
+  bd.className = 'wiz-backdrop';
+  bd.id = 'updatesModalBackdrop';
+  bd.innerHTML = `
+    <div class="wiz-dialog upd-dialog" role="dialog" aria-modal="true" aria-label="Lifeline Updates">
+      <div class="wiz-hd">
+        <div>
+          <h2 style="margin:0; font-size:1.3rem">Lifeline Updates</h2>
+          <div style="color:var(--muted); font-size:0.9rem; margin-top:2px">Checks GitHub only when you ask — never in the background.</div>
+        </div>
+        <button type="button" class="secondary" id="updCloseX" style="padding:6px 12px">✕</button>
+      </div>
+      <div class="wiz-body" id="updModalBody"></div>
+      <div class="wiz-ft" id="updModalFoot"></div>
+    </div>`;
+  bd.addEventListener('click', (e) => { if(e.target === bd) closeUpdatesModal(); });
+  bd.querySelector('#updCloseX').addEventListener('click', closeUpdatesModal);
+  document.body.appendChild(bd);
+  _updModalEl = bd;
+  return bd;
+}
+
+async function openUpdatesModal(){
+  const bd = ensureUpdatesModal();
+  const body = bd.querySelector('#updModalBody');
+  const foot = bd.querySelector('#updModalFoot');
+  body.innerHTML = '<div style="padding:18px 0; text-align:center; color:var(--muted)">Checking GitHub for the latest Lifeline release…</div>';
+  foot.innerHTML = '<div class="wiz-ft-l"></div><div class="wiz-ft-r"><button type="button" class="secondary" id="updCancelBtn">Close</button></div>';
+  foot.querySelector('#updCancelBtn').onclick = closeUpdatesModal;
+
+  try {
+    const info = await api('/api/update/check');
+    if(!info || info.ok === false){
+      body.innerHTML = `
+        <div style="color:var(--warn); font-weight:700; margin-bottom:8px">Could not check for updates</div>
+        <div style="color:var(--muted); font-size:0.93rem">${esc(info && info.error ? info.error : 'Network error')}</div>
+        <div style="color:var(--muted); font-size:0.88rem; margin-top:12px">Installed version: <strong>v${esc((info && info.current_version) || 'unknown')}</strong></div>`;
+      foot.innerHTML = `
+        <div class="wiz-ft-l"><button type="button" class="secondary" id="updRetryBtn">Try again</button></div>
+        <div class="wiz-ft-r"><button type="button" class="secondary" id="updCancelBtn">Close</button></div>`;
+      foot.querySelector('#updRetryBtn').onclick = openUpdatesModal;
+      foot.querySelector('#updCancelBtn').onclick = closeUpdatesModal;
+      return;
+    }
+
+    const verRows = `
+      <div class="upd-ver-row">
+        <span>Installed version</span><strong>v${esc(info.current_version)}</strong>
+      </div>
+      <div class="upd-ver-row">
+        <span>Latest on GitHub</span><strong>v${esc(info.latest_version)}${info.released ? ' (' + esc(info.released) + ')' : ''}</strong>
+      </div>`;
+
+    if(!info.update_available){
+      body.innerHTML = `
+        <div style="font-size:1.1rem; font-weight:700; color:var(--accent2); margin-bottom:12px">✓ You're up to date!</div>
+        ${verRows}
+        ${info.summary ? `<div class="upd-notes"><strong>Latest release:</strong> ${esc(info.summary)}</div>` : ''}`;
+      foot.innerHTML = `
+        <div class="wiz-ft-l"><button type="button" class="secondary" id="updRetryBtn">Check again</button></div>
+        <div class="wiz-ft-r"><button type="button" id="updCancelBtn">Done</button></div>`;
+      foot.querySelector('#updRetryBtn').onclick = openUpdatesModal;
+      foot.querySelector('#updCancelBtn').onclick = closeUpdatesModal;
+      return;
+    }
+
+    if(info.in_docker){
+      const cmd = 'git pull && docker compose up -d --build';
+      body.innerHTML = `
+        <div style="font-size:1.1rem; font-weight:700; color:var(--accent); margin-bottom:12px">New version available!</div>
+        ${verRows}
+        ${info.summary ? `<div class="upd-notes"><strong>What's new:</strong> ${esc(info.summary)}</div>` : ''}
+        <div style="color:var(--muted); font-size:0.92rem; margin-top:10px">Lifeline is running in Docker. Update from your Lifeline folder with:</div>
+        <div class="upd-cmd"><code>${cmd}</code><button type="button" class="secondary" id="updCopyCmd" style="padding:6px 10px; font-size:0.84rem">Copy</button></div>
+        <div class="upd-safe">✓ Your health database, photos, and settings live outside the container and stay safe.</div>`;
+      foot.innerHTML = `
+        <div class="wiz-ft-l"></div>
+        <div class="wiz-ft-r"><button type="button" class="secondary" id="updCancelBtn">Close</button></div>`;
+      body.querySelector('#updCopyCmd').onclick = () => {
+        navigator.clipboard?.writeText(cmd).then(() => toast('Copied update command')).catch(() => toast(cmd));
+      };
+      foot.querySelector('#updCancelBtn').onclick = closeUpdatesModal;
+      return;
+    }
+
+    if(!info.can_self_update){
+      body.innerHTML = `
+        <div style="font-size:1.1rem; font-weight:700; color:var(--accent); margin-bottom:12px">New version available!</div>
+        ${verRows}
+        ${info.summary ? `<div class="upd-notes"><strong>What's new:</strong> ${esc(info.summary)}</div>` : ''}
+        <div style="color:var(--muted); font-size:0.93rem; margin-top:10px">This install folder isn't writable by the app. Re-run the Lifeline installer or Start Menu "Update Lifeline" shortcut to update.</div>`;
+      foot.innerHTML = `
+        <div class="wiz-ft-l"></div>
+        <div class="wiz-ft-r"><button type="button" class="secondary" id="updCancelBtn">Close</button></div>`;
+      foot.querySelector('#updCancelBtn').onclick = closeUpdatesModal;
+      return;
+    }
+
+    body.innerHTML = `
+      <div style="font-size:1.1rem; font-weight:700; color:var(--accent); margin-bottom:12px">New version available!</div>
+      ${verRows}
+      ${info.summary ? `<div class="upd-notes"><strong>What's new:</strong> ${esc(info.summary)}</div>` : ''}
+      <div class="upd-safe">✓ Your health database, photos, and settings will NOT be touched.</div>`;
+    foot.innerHTML = `
+      <div class="wiz-ft-l"><button type="button" class="secondary" id="updCancelBtn">Not now</button></div>
+      <div class="wiz-ft-r"><button type="button" id="updApplyBtn">Update now</button></div>`;
+    foot.querySelector('#updCancelBtn').onclick = closeUpdatesModal;
+    foot.querySelector('#updApplyBtn').onclick = () => runSelfUpdate(info.latest_version);
+  } catch(e){
+    body.innerHTML = `<div style="color:var(--danger)">Could not check for updates: ${esc(e.message || String(e))}</div>`;
+  }
+}
+
+async function runSelfUpdate(targetVersion){
+  const bd = ensureUpdatesModal();
+  const body = bd.querySelector('#updModalBody');
+  const foot = bd.querySelector('#updModalFoot');
+  body.innerHTML = `
+    <div style="padding:18px 0; text-align:center">
+      <div style="font-size:1.08rem; font-weight:700; margin-bottom:8px">Downloading Lifeline v${esc(targetVersion)}…</div>
+      <div style="color:var(--muted); font-size:0.92rem">Verifying files before restarting. Don't close this tab.</div>
+    </div>`;
+  foot.innerHTML = '';
+
+  try {
+    const res = await api('/api/update/apply', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: '{}'
+    });
+    if(!res || !res.ok){
+      throw new Error((res && res.error) || 'Update failed');
+    }
+    body.innerHTML = `
+      <div style="padding:18px 0; text-align:center">
+        <div style="font-size:1.08rem; font-weight:700; color:var(--accent2); margin-bottom:8px">✓ Update installed — restarting Lifeline…</div>
+        <div style="color:var(--muted); font-size:0.92rem">This page will reload automatically in a few seconds.</div>
+      </div>`;
+    // Wait briefly for the old process to exit, then poll /api/ping until the new process answers
+    const oldBootId = res.boot_id || '';
+    const started = Date.now();
+    setTimeout(async function pollRestart(){
+      try {
+        const r = await fetch('/api/ping?_=' + Date.now(), {cache: 'no-store'});
+        if(r.ok){
+          const d = await r.json();
+          if(d && d.lifeline && (!oldBootId || (d.boot_id && d.boot_id !== oldBootId))){
+            location.reload();
+            return;
+          }
+        }
+      } catch(e){}
+      if(Date.now() - started < 25000){
+        setTimeout(pollRestart, 700);
+      } else {
+        body.innerHTML = `
+          <div style="padding:12px 0">
+            <div style="font-weight:700; color:var(--accent2); margin-bottom:8px">Update installed!</div>
+            <div style="color:var(--muted); font-size:0.93rem">Lifeline is still restarting (or needs a manual refresh). Click Reload below.</div>
+          </div>`;
+        foot.innerHTML = '<div class="wiz-ft-l"></div><div class="wiz-ft-r"><button type="button" onclick="location.reload()">Reload page</button></div>';
+      }
+    }, 1500);
+  } catch(e){
+    body.innerHTML = `
+      <div style="color:var(--danger); font-weight:700; margin-bottom:8px">Update failed</div>
+      <div style="color:var(--muted); font-size:0.93rem">${esc(e.message || String(e))}</div>
+      <div style="color:var(--muted); font-size:0.88rem; margin-top:10px">Your existing version and health data were left untouched.</div>`;
+    foot.innerHTML = '<div class="wiz-ft-l"></div><div class="wiz-ft-r"><button type="button" class="secondary" id="updCancelBtn">Close</button></div>';
+    foot.querySelector('#updCancelBtn').onclick = closeUpdatesModal;
+  }
+}
+
+document.getElementById('checkUpdatesBtn')?.addEventListener('click', openUpdatesModal);
 
 loadPeople(localStorage.getItem(LAST_PERSON_KEY)).then(() => { if(location.hash === '#coach') switchNav('coach'); else if(location.hash === '#guide') switchNav('guide'); else if(location.hash === '#week') switchNav('week'); });
 </script>

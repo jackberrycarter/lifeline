@@ -62,7 +62,7 @@
 .wg-btn:active { transform: scale(0.97); }
 .wg-btn-primary {
   background: var(--accent);
-  color: #0b1520;
+  color: var(--on-accent, #0b1520);
   border-color: var(--accent);
 }
 .wg-btn-ok {
@@ -101,7 +101,7 @@
 .wg-day-tab:hover { border-color: var(--accent); }
 .wg-day-tab.active {
   border-color: var(--accent);
-  background: rgba(94, 176, 255, 0.14);
+  background: var(--accent-soft, rgba(94, 176, 255, 0.14));
 }
 .wg-day-head {
   display: flex;
@@ -210,7 +210,7 @@
 }
 .wg-src-planned { background: rgba(255, 184, 77, 0.16); color: var(--warn); }
 .wg-src-logged { background: rgba(127, 224, 176, 0.16); color: var(--accent2); }
-.wg-src-split { background: rgba(94, 176, 255, 0.16); color: var(--accent); }
+.wg-src-split { background: var(--accent-soft, rgba(94, 176, 255, 0.16)); color: var(--accent); }
 
 .wg-prog-wrap {
   display: flex;

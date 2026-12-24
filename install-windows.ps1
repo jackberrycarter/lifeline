@@ -1,24 +1,34 @@
-﻿# Lifeline — Windows 11 Easy Installer
+﻿# Lifeline — Windows 11 Easy Installer & Updater
 # Run directly in PowerShell:
 #   irm https://raw.githubusercontent.com/jackberrycarter/lifeline/main/install-windows.ps1 | iex
 # Or double-click Install-Lifeline.bat from the downloaded ZIP.
+# Re-running on an existing install automatically updates Lifeline hands-free
+# without touching your health database, photos, or settings.
 
 $ErrorActionPreference = "Stop"
 
+$RepoZip     = "https://github.com/jackberrycarter/lifeline/archive/refs/heads/main.zip"
 $RepoRaw     = "https://raw.githubusercontent.com/jackberrycarter/lifeline/main"
 $InstallRoot = Join-Path $env:LOCALAPPDATA "Lifeline"
 $AppDir      = Join-Path $InstallRoot "app"
 $StaticDir   = Join-Path $AppDir "static"
 $DataDir     = Join-Path $InstallRoot "data"
+$StartVbs    = Join-Path $InstallRoot "Start-Lifeline.vbs"
 $Port        = 8420
 
 function Write-Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
 function Write-Ok($msg)   { Write-Host "    [OK] $msg" -ForegroundColor Green }
 function Write-Warn($msg) { Write-Host "    [!]  $msg" -ForegroundColor Yellow }
 
+$IsUpdate = (Test-Path $StartVbs) -or (Test-Path (Join-Path $AppDir "server.py"))
+
 Write-Host ""
 Write-Host "==============================================" -ForegroundColor Cyan
-Write-Host "        Lifeline - Easy Windows Installer     " -ForegroundColor Cyan
+if ($IsUpdate) {
+    Write-Host "        Lifeline - Easy Windows Updater       " -ForegroundColor Cyan
+} else {
+    Write-Host "        Lifeline - Easy Windows Installer     " -ForegroundColor Cyan
+}
 Write-Host "==============================================" -ForegroundColor Cyan
 Write-Host "Private self-hosted nutrition, fitness & health tracker."
 Write-Host "No subscriptions, no Docker needed — everything stays on your PC."
@@ -80,10 +90,54 @@ if (-not $Py) {
 }
 Write-Ok "Using Python $($Py.Version) ($($Py.Python))"
 
-Write-Step "Checking network access preference..."
-Write-Host "    By default, Lifeline runs on THIS PC only (zero firewall popups, no admin password needed)."
-$lanAns = Read-Host "    Also let phones or other devices on your home Wi-Fi connect? [y/N]"
-$BindHost = if ($lanAns -match "^[Yy]") { "0.0.0.0" } else { "127.0.0.1" }
+$BindHost = "127.0.0.1"
+$AskFirewall = $false
+if ($IsUpdate) {
+    if (Test-Path $StartVbs) {
+        $vbsText = Get-Content -Path $StartVbs -Raw -ErrorAction SilentlyContinue
+        if ($vbsText -match 'Env\("HOST"\)\s*=\s*"([^"]+)"') {
+            $BindHost = $Matches[1]
+        }
+    }
+    Write-Ok "Existing install detected — keeping your network setting ($BindHost) and health data untouched."
+} else {
+    Write-Step "Checking network access preference..."
+    Write-Host "    By default, Lifeline runs on THIS PC only (zero firewall popups, no admin password needed)."
+    $lanAns = Read-Host "    Also let phones or other devices on your home Wi-Fi connect? [y/N]"
+    if ($lanAns -match "^[Yy]") {
+        $BindHost = "0.0.0.0"
+        $AskFirewall = $true
+    }
+}
+
+# Resolve source files BEFORE stopping the running server so a network error
+# never leaves Lifeline stopped or half-updated.
+$LocalSource = $null
+if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot "server.py")) -and (Test-Path (Join-Path $PSScriptRoot "static\index.html"))) {
+    $LocalSource = $PSScriptRoot
+}
+
+$TempDir = $null
+$SourceRoot = $LocalSource
+if (-not $SourceRoot) {
+    Write-Step "Downloading latest Lifeline package from GitHub..."
+    $TempDir = Join-Path $env:TEMP ("lifeline-pkg-" + [guid]::NewGuid().ToString("N"))
+    $TempZip = "$TempDir.zip"
+    New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    } catch {}
+    Invoke-WebRequest -Uri $RepoZip -OutFile $TempZip -UseBasicParsing
+    Expand-Archive -Path $TempZip -DestinationPath $TempDir -Force
+    Remove-Item -Path $TempZip -Force -ErrorAction SilentlyContinue
+    $extracted = Get-ChildItem -Path $TempDir -Directory | Select-Object -First 1
+    if (-not $extracted -or -not (Test-Path (Join-Path $extracted.FullName "server.py")) -or -not (Test-Path (Join-Path $extracted.FullName "static\index.html"))) {
+        Remove-Item -Path $TempDir -Recurse -Force -ErrorAction SilentlyContinue
+        throw "Downloaded archive did not contain Lifeline files."
+    }
+    $SourceRoot = $extracted.FullName
+    Write-Ok "Downloaded and verified latest Lifeline package."
+}
 
 Write-Step "Stopping any older Lifeline process..."
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
@@ -91,40 +145,39 @@ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
 } | ForEach-Object {
     Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
 }
+Start-Sleep -Milliseconds 400
 
 Write-Step "Installing Lifeline into $InstallRoot..."
 New-Item -ItemType Directory -Force -Path $AppDir | Out-Null
 New-Item -ItemType Directory -Force -Path $StaticDir | Out-Null
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 
-$LocalSource = $null
-if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot "server.py")) -and (Test-Path (Join-Path $PSScriptRoot "static\index.html"))) {
-    $LocalSource = $PSScriptRoot
-}
-
-$Files = @(
-    "server.py",
-    "workout_guide.py",
-    "static/index.html",
-    "static/workout-guide.css",
-    "static/workout-guide.js",
-    "static/zxing.min.js"
-)
-foreach ($rel in $Files) {
-    $dest = Join-Path $AppDir ($rel -replace "/", "\")
-    $parent = Split-Path $dest -Parent
-    if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
-    if ($LocalSource) {
-        Copy-Item -Path (Join-Path $LocalSource ($rel -replace "/", "\")) -Destination $dest -Force
-    } else {
-        Write-Host "    Downloading $rel..."
-        Invoke-WebRequest -Uri "$RepoRaw/$rel" -OutFile $dest -UseBasicParsing
+foreach ($topFile in @("server.py", "workout_guide.py", "version.json")) {
+    $srcFile = Join-Path $SourceRoot $topFile
+    if (Test-Path $srcFile) {
+        Copy-Item -Path $srcFile -Destination (Join-Path $AppDir $topFile) -Force
     }
 }
-Write-Ok "App files installed (your database in $DataDir was left untouched)."
+$srcStatic = Join-Path $SourceRoot "static"
+if (Test-Path $srcStatic) {
+    Copy-Item -Path (Join-Path $srcStatic "*") -Destination $StaticDir -Recurse -Force
+}
+
+if ($TempDir -and (Test-Path $TempDir)) {
+    Remove-Item -Path $TempDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+$InstalledVersion = ""
+$verPath = Join-Path $AppDir "version.json"
+if (Test-Path $verPath) {
+    try {
+        $verObj = Get-Content -Path $verPath -Raw | ConvertFrom-Json
+        if ($verObj.version) { $InstalledVersion = " (v$($verObj.version))" }
+    } catch {}
+}
+Write-Ok "App files installed$InstalledVersion — your database in $DataDir was left untouched."
 
 # Silent background launcher
-$StartVbs = Join-Path $InstallRoot "Start-Lifeline.vbs"
 $PyW = $Py.PythonW
 $ServerPy = Join-Path $AppDir "server.py"
 $VbsContent = @"
@@ -138,6 +191,26 @@ WshShell.CurrentDirectory = "$AppDir"
 WshShell.Run """$PyW"" ""$ServerPy""", 0, False
 "@
 Set-Content -Path $StartVbs -Value $VbsContent -Encoding ASCII
+
+# One-click updater script (also added to the Start Menu)
+$UpdatePs1 = Join-Path $InstallRoot "Update-Lifeline.ps1"
+$UpdateContent = @'
+$ErrorActionPreference = "Stop"
+Write-Host ""
+Write-Host "=== Updating Lifeline ===" -ForegroundColor Cyan
+Write-Host "Downloading the latest version from GitHub (your health data is never touched)..."
+try {
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+    $script = (Invoke-WebRequest -Uri "https://raw.githubusercontent.com/jackberrycarter/lifeline/main/install-windows.ps1" -UseBasicParsing).Content
+    Invoke-Expression $script
+} catch {
+    Write-Host ""
+    Write-Host "Update failed: $($_.Exception.Message)" -ForegroundColor Red
+}
+Write-Host ""
+Read-Host "Press Enter to close"
+'@
+Set-Content -Path $UpdatePs1 -Value $UpdateContent -Encoding UTF8
 
 $UninstallPs1 = Join-Path $InstallRoot "Uninstall-Lifeline.ps1"
 $UninstallContent = @'
@@ -158,6 +231,7 @@ $AppDir = Join-Path $InstallRoot "app"
 $DataDir = Join-Path $InstallRoot "data"
 Remove-Item -Path $AppDir -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path (Join-Path $InstallRoot "Start-Lifeline.vbs") -Force -ErrorAction SilentlyContinue
+Remove-Item -Path (Join-Path $InstallRoot "Update-Lifeline.ps1") -Force -ErrorAction SilentlyContinue
 
 $delData = Read-Host "Also delete your saved health & food data in $DataDir? [y/N]"
 if ($delData -match "^[Yy]") {
@@ -188,6 +262,14 @@ New-Item -ItemType Directory -Force -Path $StartMenuDir | Out-Null
 $OpenLink = Join-Path $StartMenuDir "Lifeline.url"
 Set-Content -Path $OpenLink -Value "[InternetShortcut]`r`nURL=http://localhost:$Port" -Encoding ASCII
 
+$UpdateLink = Join-Path $StartMenuDir "Update Lifeline.lnk"
+$scUp = $WshShell.CreateShortcut($UpdateLink)
+$scUp.TargetPath = "powershell.exe"
+$scUp.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$UpdatePs1`""
+$scUp.WorkingDirectory = $InstallRoot
+$scUp.Description = "Update Lifeline to the latest version from GitHub"
+$scUp.Save()
+
 $UninstLink = Join-Path $StartMenuDir "Uninstall Lifeline.lnk"
 $sc2 = $WshShell.CreateShortcut($UninstLink)
 $sc2.TargetPath = "powershell.exe"
@@ -195,9 +277,9 @@ $sc2.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$UninstallPs1`""
 $sc2.WorkingDirectory = $InstallRoot
 $sc2.Description = "Uninstall Lifeline"
 $sc2.Save()
-Write-Ok "Lifeline will start automatically when you log in, and is in your Start Menu."
+Write-Ok "Shortcuts ready (Lifeline, Update Lifeline, Uninstall Lifeline in Start Menu)."
 
-if ($BindHost -eq "0.0.0.0") {
+if ($AskFirewall) {
     $fwAns = Read-Host "    Add a Windows Firewall rule so phones on your Wi-Fi can reach port $Port? (Triggers admin prompt) [Y/n]"
     if ($fwAns -eq "" -or $fwAns -match "^[Yy]") {
         try {
@@ -213,7 +295,7 @@ Write-Step "Starting Lifeline..."
 Start-Process -FilePath "wscript.exe" -ArgumentList "`"$StartVbs`""
 
 $Ready = $false
-for ($i = 0; $i -lt 20; $i++) {
+for ($i = 0; $i -lt 25; $i++) {
     Start-Sleep -Milliseconds 300
     try {
         $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/ping" -UseBasicParsing -TimeoutSec 2
@@ -242,13 +324,22 @@ if ($BindHost -eq "0.0.0.0") {
 
 Write-Host ""
 Write-Host "==============================================" -ForegroundColor Green
-Write-Host "         Lifeline is up and running!          " -ForegroundColor Green
+if ($IsUpdate) {
+    Write-Host "      Lifeline updated and running!$InstalledVersion" -ForegroundColor Green
+} else {
+    Write-Host "         Lifeline is up and running!          " -ForegroundColor Green
+}
 Write-Host "==============================================" -ForegroundColor Green
 Write-Host "  On this PC:      http://localhost:$Port" -ForegroundColor White
 if ($LanIp) {
     Write-Host "  On home Wi-Fi:   http://${LanIp}:$Port" -ForegroundColor White
 }
 Write-Host "  Your data lives: $DataDir" -ForegroundColor Gray
+Write-Host "  Future updates:  Click 'Updates' inside Lifeline, or 'Update Lifeline' in Start Menu" -ForegroundColor Gray
 Write-Host ""
-Write-Host "Opening the Lifeline Setup Wizard in your browser now..." -ForegroundColor Cyan
+if ($IsUpdate) {
+    Write-Host "Opening Lifeline in your browser (refresh if it was already open)..." -ForegroundColor Cyan
+} else {
+    Write-Host "Opening the Lifeline Setup Wizard in your browser now..." -ForegroundColor Cyan
+}
 Start-Process "http://localhost:$Port"
