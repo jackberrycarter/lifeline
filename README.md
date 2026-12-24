@@ -37,11 +37,15 @@ own, not something to hide.
 - **Sleep** logging with overnight duration calculation and quality trends
 - **Inline editing** across diary entries (auto-scales macros/nutrients when
   servings change), workouts, weight, blood pressure, blood sugar, and sleep
-- **Weekly meal-planning calendar** with Home Assistant `todo.shopping_list`
-  push and recipe generation
-- **Weekly workout calendar** — tracked vs. planned, synced to the Home
-  dashboard, with one-tap completion logging and an optional AI "fill my week"
-  generator
+- **Weekly meal-planning calendar** with recurring **standing meals**
+  (skip any single day without deleting the rule), Home Assistant
+  `todo.shopping_list` push, and recipe generation
+- **Weekly workout calendar & Visual Workout Guide** — tracked vs. planned
+  synced to Home, progressive-overload AI "fill my week" generator (including
+  kettlebells, flat treadmill, and VR cardio), plus a dedicated **Visual Guide**
+  tab with illustrated form cards, expanded 9-pose Yoga & 12-stretch flows,
+  set checkoffs, audible countdown timers (3-2-1 ticks + finish chime), a
+  4-in/6-out breathing pacer, and one-tap logging straight into Lifeline
 - **Coach tab** — a nutritionist/coaching persona that runs an intake
   interview, sets targets, pops up confirmable one-tap cards to log meals or
   workouts from chat, reads nutrition-label photos, and runs weekly reviews
@@ -93,7 +97,7 @@ box so your browser will show a one-time warning per device — that's expected
 
 ## Under the hood
 
-The entire backend is a single Python file — stdlib only (`http.server` +
+The backend is pure Python stdlib (`server.py` + `workout_guide.py` using `http.server` +
 `sqlite3` in WAL mode + `ssl`), no framework, no ORM, no pip dependencies to
 install. Data lives in a single SQLite file. The frontend is one HTML file
 with vanilla JS and no build step. Multi-person support (no login, just a

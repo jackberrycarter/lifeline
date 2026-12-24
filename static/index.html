@@ -151,10 +151,15 @@
   .plan-cal-cell{background:var(--panel); padding:5px; min-height:60px; cursor:pointer}
   .plan-cal-cell:hover{background:var(--panel2)}
   .plan-cal-item{background:var(--panel2); border-radius:6px; padding:4px 6px; margin-bottom:4px; display:flex; justify-content:space-between; align-items:flex-start; gap:4px; font-size:0.74rem; line-height:1.25}
+  .plan-cal-item.standing{border-left:3px solid var(--accent)}
+  .plan-cal-item .perm-tag{color:var(--accent); font-weight:700; margin-right:3px}
   .plan-cal-item:hover{border:1px solid var(--accent)}
   .plan-cal-item .del{cursor:pointer; color:var(--danger); font-size:0.85rem; flex:0 0 auto}
   .plan-cal-empty{color:var(--muted); font-size:0.7rem; text-align:center; padding-top:16px; opacity:0.6}
   .plan-cal-cell:hover .plan-cal-empty{opacity:1; color:var(--accent)}
+  .standing-row{display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 12px; background:var(--panel2); border-left:3px solid var(--accent); border-radius:8px; margin-top:8px}
+  .standing-row-info{cursor:pointer; flex:1 1 auto}
+  .standing-row-info:hover strong{color:var(--accent)}
 
   .home-hero{
     background:linear-gradient(135deg, rgba(94,176,255,0.14), rgba(127,224,176,0.07));
@@ -269,6 +274,7 @@
     .doc-sheet th, .doc-sheet td{padding:3.5px 6px}
   }
 </style>
+<link rel="stylesheet" href="/workout-guide.css">
 </head>
 <body>
 <div class="wrap">
@@ -290,6 +296,7 @@
     <div class="navtab" data-view="today">Today</div>
     <div class="navtab" data-view="plan">Plan</div>
     <div class="navtab" data-view="workout">Workout</div>
+    <div class="navtab" data-view="guide">Visual Guide</div>
     <div class="navtab" data-view="weight">Weight</div>
     <div class="navtab" data-view="trends">Trends</div>
     <div class="navtab" data-view="goals">Goals</div>
@@ -308,6 +315,7 @@
       <div class="quick-card" data-action="trends"><div class="icon">📈</div><div class="label">Trends</div></div>
       <div class="quick-card" data-action="goals"><div class="icon">🎯</div><div class="label">Goals</div></div>
       <div class="quick-card" data-action="coach"><div class="icon">💬</div><div class="label">Coach</div></div>
+      <div class="quick-card" data-action="visual-guide"><div class="icon">🏋️</div><div class="label">Visual Guide</div></div>
     </div>
     <div class="card" id="homeRecapCard"></div>
     <div class="card" id="homeWeightCard">
@@ -538,6 +546,8 @@
         (combined if planned more than once) to your Home Assistant shopping list.</p>
     </div>
 
+    <div class="card" id="standingMealsCard"></div>
+
     <div class="card" id="planDaysCard"></div>
 
     <div class="card" id="planFinderCard">
@@ -590,7 +600,8 @@
     <div class="card">
       <div class="row" style="justify-content:space-between; align-items:center">
         <strong>Fill this week with your workout coach</strong>
-        <div style="display:flex; gap:8px">
+        <div style="display:flex; gap:8px; flex-wrap:wrap">
+          <button id="workoutOpenGuideBtn" class="secondary">Visual Guide</button>
           <button id="workoutRepeatTodayBtn" class="secondary">Repeat last workout today</button>
           <button id="workoutGenerateBtn" class="secondary">Generate this week</button>
         </div>
@@ -622,6 +633,9 @@
       </div>
     </div>
   </div>
+
+  <!-- VISUAL WORKOUT GUIDE VIEW -->
+  <div id="view-guide" class="hidden"></div>
 
   <!-- WEIGHT VIEW -->
   <div id="view-weight" class="hidden">
@@ -686,6 +700,7 @@
           <div class="tab active" data-wrange="week">Weekly</div>
           <div class="tab" data-wrange="month">Monthly</div>
           <div class="tab" data-wrange="year">Yearly</div>
+          <div class="tab" data-wrange="all">All</div>
         </div>
         <button id="shareProgressBtn" class="secondary">Share progress</button>
       </div>
@@ -1164,6 +1179,7 @@ personSelect.addEventListener('change', async () => {
   else {
     newPersonWrap.style.display = 'none'; await switchPerson(personSelect.value);
     if(!document.getElementById('view-coach').classList.contains('hidden')) renderCoach();
+    if(!document.getElementById('view-guide').classList.contains('hidden') && typeof renderVisualGuide === 'function') renderVisualGuide();
   }
 });
 document.getElementById('newPersonConfirm').addEventListener('click', async () => {
@@ -1180,7 +1196,7 @@ document.getElementById('newPersonCancel').addEventListener('click', () => {
 });
 
 // ---------- nav ----------
-const NAV_VIEWS = ['home','coach','today','plan','workout','weight','trends','goals','medical','sleep'];
+const NAV_VIEWS = ['home','coach','today','plan','workout','guide','weight','trends','goals','medical','sleep'];
 function switchNav(view){
   document.querySelectorAll('.navtab').forEach(t => t.classList.toggle('active', t.dataset.view === view));
   NAV_VIEWS.forEach(v => {
@@ -1190,6 +1206,7 @@ function switchNav(view){
   if(view === 'coach') renderCoach();
   if(view === 'plan') renderPlanWeek();
   if(view === 'workout') renderWorkoutWeek();
+  if(view === 'guide' && typeof renderVisualGuide === 'function') renderVisualGuide();
   if(view === 'goals') loadGoalsIntoForm();
   if(view === 'medical') renderMedicalAll();
   if(view === 'sleep') renderSleepAll();
@@ -1218,6 +1235,7 @@ document.querySelectorAll('[data-action]').forEach(card => {
       case 'trends': switchNav('trends'); break;
       case 'goals': switchNav('goals'); break;
       case 'coach': switchNav('coach'); break;
+      case 'visual-guide': switchNav('guide'); break;
     }
   });
 });
@@ -1367,13 +1385,15 @@ async function renderWorkoutSuggestion(force){
     card.innerHTML = `
       <div class="row" style="justify-content:space-between; align-items:center">
         <div class="section-label" style="margin-top:0">This week's workout routine</div>
-        <div style="display:flex; gap:8px">
+        <div style="display:flex; gap:8px; flex-wrap:wrap">
+          <button id="workoutOpenGuideHomeBtn" class="secondary">Visual Guide</button>
           <button id="workoutOpenTabBtn" class="secondary">Open calendar</button>
           <button id="workoutRefreshBtn" class="secondary">AI suggest</button>
         </div>
       </div>
       <div id="workoutBody"><div class="empty">Loading…</div></div>
       <p class="sub" id="workoutMeta" style="margin-top:8px"></p>`;
+    document.getElementById('workoutOpenGuideHomeBtn').addEventListener('click', () => switchNav('guide'));
     document.getElementById('workoutOpenTabBtn').addEventListener('click', () => switchNav('workout'));
     document.getElementById('workoutRefreshBtn').addEventListener('click', () => renderWorkoutSuggestion(true));
     card.dataset.built = '1';
@@ -1405,7 +1425,10 @@ async function renderWorkoutSuggestion(force){
           const planHtml = dayPlan.map(e => `
             <div class="exercise-item" style="padding-left:12px">
               <div>${e.time ? e.time+' — ' : ''}${esc(e.activity)}${e.duration_min ? ' — '+e.duration_min+' min' : ''}</div>
-              <button class="secondary" data-home-done-id="${e.id}" data-home-done-date="${d}" data-home-done-activity="${e.activity.replace(/"/g,'&quot;')}" data-home-done-duration="${e.duration_min||0}">✓ Log</button>
+              <div style="display:flex; gap:4px; align-items:center">
+                <button class="secondary" data-home-edit-id="${e.id}" data-home-done-date="${d}" data-home-done-activity="${e.activity.replace(/"/g,'&quot;')}" data-home-done-duration="${e.duration_min||0}" title="Edit actual reps/sets & log">✎</button>
+                <button class="secondary" data-home-done-id="${e.id}" data-home-done-date="${d}" data-home-done-activity="${e.activity.replace(/"/g,'&quot;')}" data-home-done-duration="${e.duration_min||0}">✓ Log</button>
+              </div>
             </div>`).join('');
           return heading + doneHtml + planHtml;
         }).join('');
@@ -1418,6 +1441,22 @@ async function renderWorkoutSuggestion(force){
             const dur = parseFloat(btn.dataset.homeDoneDuration) || 0;
             if(await logWorkoutSegment(currentPerson, d, act, dur)){
               await api(`/api/planned-exercise?person=${encodeURIComponent(currentPerson)}&id=${btn.dataset.homeDoneId}`, {method:'DELETE'});
+              toast(`Logged ${act}`);
+              renderHome();
+              if(diaryDate.value === d) refreshToday();
+            }
+          });
+        });
+        document.getElementById('workoutBody').querySelectorAll('[data-home-edit-id]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const d = btn.dataset.homeDoneDate;
+            const orig = btn.dataset.homeDoneActivity;
+            const dur = parseFloat(btn.dataset.homeDoneDuration) || 0;
+            const updated = window.prompt('Log what you actually hit (edit sets/reps so next week scales from it):', orig);
+            if(updated === null) return;
+            const act = updated.trim() || orig;
+            if(await logWorkoutSegment(currentPerson, d, act, dur)){
+              await api(`/api/planned-exercise?person=${encodeURIComponent(currentPerson)}&id=${btn.dataset.homeEditId}`, {method:'DELETE'});
               toast(`Logged ${act}`);
               renderHome();
               if(diaryDate.value === d) refreshToday();
@@ -1445,8 +1484,10 @@ function estimateMetForActivity(activity){
   const lower = (activity || '').toLowerCase();
   const exact = MET_TABLE.find(a => a.met && a.name.toLowerCase() === lower);
   if(exact) return exact.met;
+  if(/meditat|zazen|mindful|breathwork/.test(lower)) return 1.0;
   if(/stretch|cooldown|cool down|warm-up|warm up|warmup|mobility/.test(lower)) return 2.5;
   if(/pushup|push-up|push up|situp|sit-up|sit up|squat|burpee|lunge|plank|crunch|jumping jack|calisthenics|bodyweight/.test(lower)) return 7.0;
+  if(/psvr|vr cardio|vr workout|vr fitness|beat saber|pistol whip|synth riders|ohshape|drums rock|kayak vr|crisis brigade/.test(lower)) return 6.0;
   if(/kettlebell|\bkb\b/.test(lower)) return 6.0;
   if(/treadmill|walk|march/.test(lower)) return 3.5;
   if(/run|jog|sprint/.test(lower)) return 9.0;
@@ -1559,6 +1600,7 @@ const MET_TABLE = [
   {name:'Bodyweight (vigorous)', met:8.0},
   {name:'Kettlebell', met:6.0},
   {name:'Treadmill walk', met:3.5},
+  {name:'VR Cardio (PSVR2)', met:6.0},
   {name:'Walking', met:3.5},
   {name:'Running', met:9.8},
   {name:'Cycling', met:7.5},
@@ -2229,6 +2271,7 @@ async function renderWorkoutWeek(){
     dayPlanned.forEach(e => {
       html += `<div class="plan-cal-item">
         <span class="name">${e.time ? e.time+' — ' : ''}${e.activity}${e.duration_min ? ' — '+e.duration_min+'m' : ''}</span>
+        <span class="del" data-edit-planned="${e.id}" data-done-activity="${e.activity.replace(/"/g,'&quot;')}" data-done-duration="${e.duration_min||0}" title="Edit actual reps/sets & log" style="cursor:pointer; margin-right:4px">✎</span>
         <span class="del" data-done-planned="${e.id}" data-done-activity="${e.activity.replace(/"/g,'&quot;')}" data-done-duration="${e.duration_min||0}" title="Mark done" style="color:var(--accent2); cursor:pointer; margin-right:4px">✓</span>
         <span class="del" data-del-planned="${e.id}">×</span>
       </div>`;
@@ -2260,6 +2303,23 @@ async function renderWorkoutWeek(){
       const durationMin = parseFloat(el.dataset.doneDuration) || 0;
       if(await logWorkoutSegment(currentPerson, date, activity, durationMin)){
         await api(`/api/planned-exercise?person=${encodeURIComponent(currentPerson)}&id=${el.dataset.donePlanned}`, {method:'DELETE'});
+        toast(`Logged ${activity}`);
+        renderWorkoutWeek();
+        if(diaryDate.value === date) refreshToday();
+      }
+    });
+  });
+  card.querySelectorAll('[data-edit-planned]').forEach(el => {
+    el.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const date = el.closest('.plan-cal-cell').dataset.date;
+      const orig = el.dataset.doneActivity;
+      const durationMin = parseFloat(el.dataset.doneDuration) || 0;
+      const updated = window.prompt('Log what you actually hit (edit sets/reps so next week scales from it):', orig);
+      if(updated === null) return;
+      const activity = updated.trim() || orig;
+      if(await logWorkoutSegment(currentPerson, date, activity, durationMin)){
+        await api(`/api/planned-exercise?person=${encodeURIComponent(currentPerson)}&id=${el.dataset.editPlanned}`, {method:'DELETE'});
         toast(`Logged ${activity}`);
         renderWorkoutWeek();
         if(diaryDate.value === date) refreshToday();
@@ -2346,6 +2406,62 @@ document.getElementById('planSendShoppingBtn').addEventListener('click', async (
   }
 });
 
+function formatStandingDays(wdList){
+  const names = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+  if(!wdList || wdList.length === 0 || wdList.length === 7) return 'Every day';
+  const sorted = [...new Set(wdList)].sort((a,b) => a-b);
+  if(sorted.join(',') === '0,1,2,3,4') return 'Weekdays';
+  if(sorted.join(',') === '5,6') return 'Weekends';
+  return sorted.map(i => names[i]).filter(Boolean).join(', ');
+}
+
+async function renderStandingMealsCard(){
+  const card = document.getElementById('standingMealsCard');
+  if(!card || !currentPerson) return;
+  const mealFullLabels = {breakfast:'Breakfast', lunch:'Lunch', dinner:'Dinner', snack:'Snack'};
+  const list = await api(`/api/standing-meals?person=${encodeURIComponent(currentPerson)}`);
+  if(!list.length){
+    card.innerHTML = `
+      <div class="row" style="justify-content:space-between; align-items:center">
+        <strong>Permanent meals</strong>
+      </div>
+      <p class="sub" style="margin:8px 0 0">None set yet — pick a food in <strong>Add to plan</strong> below and check <em>Make permanent</em> to auto-fill it every week.</p>`;
+    return;
+  }
+  let html = `
+    <div class="row" style="justify-content:space-between; align-items:center">
+      <strong>Permanent meals</strong>
+      <span class="sub" style="margin:0">Auto-filled on every week (click × on any day to skip just that day)</span>
+    </div>`;
+  list.forEach((sm, idx) => {
+    const daysTxt = formatStandingDays(sm.weekdays_list);
+    html += `
+      <div class="standing-row">
+        <div class="standing-row-info" data-standing-detail-idx="${idx}">
+          <div><span style="color:var(--accent); font-weight:700; margin-right:6px">↻ ${mealFullLabels[sm.meal] || sm.meal}</span><strong>${esc(sm.name)}</strong></div>
+          <div class="sub" style="margin:2px 0 0">${daysTxt} · ${Math.round(sm.calories)} kcal · P${Math.round(sm.protein)}g · C${Math.round(sm.carbs)}g · F${Math.round(sm.fat)}g</div>
+        </div>
+        <button class="secondary" data-del-standing="${sm.id}" style="flex:0 0 auto">Remove</button>
+      </div>`;
+  });
+  card.innerHTML = html;
+  card.querySelectorAll('[data-standing-detail-idx]').forEach(el => {
+    el.addEventListener('click', () => {
+      const sm = list[parseInt(el.dataset.standingDetailIdx)];
+      if(!sm) return;
+      showMealDetail({...sm, standing: true, standing_id: sm.id, date: null});
+    });
+  });
+  card.querySelectorAll('[data-del-standing]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if(!confirm('Remove this permanent meal from all weeks?')) return;
+      await api(`/api/standing-meals?person=${encodeURIComponent(currentPerson)}&id=${btn.dataset.delStanding}`, {method:'DELETE'});
+      toast('Permanent meal removed');
+      renderPlanWeek();
+    });
+  });
+}
+
 async function renderPlanWeek(){
   if(!currentPerson) return;
   document.getElementById('mealDetailCard').classList.add('hidden');
@@ -2354,7 +2470,10 @@ async function renderPlanWeek(){
   const dayLabels = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
   document.getElementById('planWeekLabel').textContent = `${weekDates[0]} – ${weekDates[6]}`;
 
-  const entries = await api(`/api/plan?person=${encodeURIComponent(currentPerson)}&start=${weekDates[0]}&end=${weekDates[6]}`);
+  const [entries] = await Promise.all([
+    api(`/api/plan?person=${encodeURIComponent(currentPerson)}&start=${weekDates[0]}&end=${weekDates[6]}`),
+    renderStandingMealsCard(),
+  ]);
   const meals = ['breakfast','lunch','dinner','snack'];
   const mealLabels = {breakfast:'B', lunch:'L', dinner:'D', snack:'S'};
   const shortDayLabels = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
@@ -2369,16 +2488,25 @@ async function renderPlanWeek(){
   meals.forEach(m => {
     html += `<div class="plan-cal-mealcol">${mealLabels[m]}</div>`;
     weekDates.forEach(d => {
-      const items = entries.filter(e => e.date === d && e.meal === m);
+      const items = entries
+        .map((e, idx) => ({e, idx}))
+        .filter(({e}) => e.date === d && e.meal === m);
       html += `<div class="plan-cal-cell" data-date="${d}" data-meal="${m}">`;
       if(items.length === 0){
         html += '<div class="plan-cal-empty">+ add</div>';
       } else {
-        items.forEach(it => {
-          html += `<div class="plan-cal-item" data-detail-id="${it.id}">
-            <span class="name">${it.name}</span>
-            <span class="del" data-plan-id="${it.id}">×</span>
-          </div>`;
+        items.forEach(({e: it, idx}) => {
+          if(it.standing){
+            html += `<div class="plan-cal-item standing" data-detail-idx="${idx}" title="Permanent meal — click for details">
+              <span class="name"><span class="perm-tag">↻</span>${esc(it.name)}</span>
+              <span class="del" data-skip-standing="${it.standing_id}" data-skip-date="${it.date}" title="Skip this day only">×</span>
+            </div>`;
+          } else {
+            html += `<div class="plan-cal-item" data-detail-idx="${idx}">
+              <span class="name">${esc(it.name)}</span>
+              <span class="del" data-plan-id="${it.id}">×</span>
+            </div>`;
+          }
         });
       }
       html += '</div>';
@@ -2394,10 +2522,20 @@ async function renderPlanWeek(){
       renderPlanWeek();
     });
   });
-  card.querySelectorAll('[data-detail-id]').forEach(el => {
+  card.querySelectorAll('[data-skip-standing]').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await api('/api/standing-meals/skip', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+        person: currentPerson, standing_id: parseInt(btn.dataset.skipStanding), date: btn.dataset.skipDate,
+      })});
+      toast(`Skipped for ${btn.dataset.skipDate} (still permanent on other days)`);
+      renderPlanWeek();
+    });
+  });
+  card.querySelectorAll('[data-detail-idx]').forEach(el => {
     el.addEventListener('click', (e) => {
       e.stopPropagation();
-      const it = entries.find(x => x.id === parseInt(el.dataset.detailId));
+      const it = entries[parseInt(el.dataset.detailIdx)];
       if(!it) return;
       showMealDetail(it);
     });
@@ -2418,30 +2556,38 @@ async function renderPlanWeek(){
 function showMealDetail(it){
   const mealFullLabels = {breakfast:'Breakfast', lunch:'Lunch', dinner:'Dinner', snack:'Snack'};
   const dayLabels = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-  const dParts = it.date.split('-').map(Number);
-  const dayName = dayLabels[new Date(dParts[0], dParts[1]-1, dParts[2]).getDay()];
+  let subtitle = mealFullLabels[it.meal] || it.meal;
+  if(it.date){
+    const dParts = it.date.split('-').map(Number);
+    const dayName = dayLabels[new Date(dParts[0], dParts[1]-1, dParts[2]).getDay()];
+    subtitle = `${dayName}, ${it.date} · ${subtitle}`;
+  }
+  if(it.standing){
+    const wdList = it.weekdays_list || (it.weekdays ? String(it.weekdays).split(',').map(Number) : [0,1,2,3,4,5,6]);
+    subtitle += ` · ↻ Permanent (${formatStandingDays(wdList)})`;
+  }
   const hasIngredients = it.ingredients && it.ingredients.length;
   const hasInstructions = it.instructions && it.instructions.length;
 
   const ingredientItems = hasIngredients
-    ? it.ingredients.map(ing => `<li>${ing}</li>`).join('')
-    : `<li>${it.name}${it.brand ? ` (${it.brand})` : ''}</li>`;
+    ? it.ingredients.map(ing => `<li>${esc(ing)}</li>`).join('')
+    : `<li>${esc(it.name)}${it.brand ? ` (${esc(it.brand)})` : ''}</li>`;
   const instructionItems = hasInstructions
-    ? it.instructions.map(step => `<li>${step}</li>`).join('') : '';
+    ? it.instructions.map(step => `<li>${esc(step)}</li>`).join('') : '';
   const recipeNote = (hasIngredients && hasInstructions) ? '' :
     '<p class="sub" id="mealDetailRecipeNote" style="margin:0 0 20px">Generating a recipe with the local AI…</p>';
 
   const html = `
     <button class="secondary" id="mealDetailBackBtn">‹ Back to plan</button>
-    <h2 style="margin:14px 0 2px">${it.name}${it.brand ? ` <span class="meta">(${it.brand})</span>` : ''}</h2>
-    <p class="sub" style="margin:0 0 16px">${dayName}, ${it.date} · ${mealFullLabels[it.meal] || it.meal}</p>
+    <h2 style="margin:14px 0 2px">${esc(it.name)}${it.brand ? ` <span class="meta">(${esc(it.brand)})</span>` : ''}</h2>
+    <p class="sub" style="margin:0 0 16px">${subtitle}</p>
 
     <strong>Ingredients</strong>
     <ul id="mealDetailIngredientsList" style="margin:8px 0 20px; padding-left:22px">${ingredientItems}</ul>
 
     <strong>Serving &amp; nutrition</strong>
     <p style="margin:8px 0 20px">
-      ${it.servings_planned}&times; ${it.serving_qty} ${it.serving_unit} &middot;
+      ${it.servings_planned}&times; ${it.serving_qty} ${esc(it.serving_unit)} &middot;
       ${it.calories.toFixed(0)} kcal &middot;
       P${it.protein.toFixed(0)}g &middot; C${it.carbs.toFixed(0)}g &middot; F${it.fat.toFixed(0)}g
     </p>
@@ -2469,19 +2615,22 @@ async function generateMealRecipe(it){
     if(note) note.textContent = 'Local AI unreachable (is Ollama running?) — showing what\'s on file only.';
   };
   try{
+    const reqBody = it.standing
+      ? {person: currentPerson, standing_id: it.standing_id}
+      : {person: currentPerson, id: it.id};
     const res = await api('/api/plan/generate-recipe', {method:'POST',
       headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({person: currentPerson, id: it.id})});
+      body: JSON.stringify(reqBody)});
     const note = document.getElementById('mealDetailRecipeNote');
     if(res.ingredients && res.ingredients.length){
       it.ingredients = res.ingredients;
       document.getElementById('mealDetailIngredientsList').innerHTML =
-        res.ingredients.map(ing => `<li>${ing}</li>`).join('');
+        res.ingredients.map(ing => `<li>${esc(ing)}</li>`).join('');
     }
     if(res.instructions && res.instructions.length){
       it.instructions = res.instructions;
       document.getElementById('mealDetailInstructionsList').innerHTML =
-        res.instructions.map(step => `<li>${step}</li>`).join('');
+        res.instructions.map(step => `<li>${esc(step)}</li>`).join('');
       if(note) note.remove();
     } else {
       fail();
@@ -2557,15 +2706,34 @@ function pickFoodForPlan(f){
         </div>
         <div class="field" style="flex:0 0 auto; align-self:center" id="planPickedMacroPreview"></div>
       </div>
-      <label style="margin-top:10px">Plan for day(s) this week</label>
+      <label style="margin-top:10px" id="planDaysLabel">Plan for day(s) this week</label>
       <div class="day-chips" id="planDayChips">
-        ${weekDates.map((d,i) => `<div class="day-chip ${d===planPreferredDate?'selected':''}" data-date="${d}">${dayLabels[i]}</div>`).join('')}
+        ${weekDates.map((d,i) => `<div class="day-chip ${d===planPreferredDate?'selected':''}" data-date="${d}" data-wd="${i}">${dayLabels[i]}</div>`).join('')}
       </div>
+      <label style="display:flex; align-items:center; gap:8px; margin-top:12px; cursor:pointer; font-size:0.95rem">
+        <input type="checkbox" id="planMakePermanent" style="width:auto">
+        <span>Make permanent (repeats on selected days every week)</span>
+      </label>
       <div style="margin-top:10px"><button id="planConfirmAddBtn">Add to plan</button></div>
     </div>`;
   planPreferredDate = null; // consumed -- don't let it silently apply to some later, unrelated pick
   wrap.querySelectorAll('.day-chip').forEach(chip => {
     chip.addEventListener('click', () => chip.classList.toggle('selected'));
+  });
+  const permCb = document.getElementById('planMakePermanent');
+  permCb.addEventListener('change', () => {
+    const lbl = document.getElementById('planDaysLabel');
+    const btn = document.getElementById('planConfirmAddBtn');
+    if(permCb.checked){
+      lbl.textContent = 'Repeat every week on';
+      btn.textContent = 'Save as permanent meal';
+      if(wrap.querySelectorAll('.day-chip.selected').length === 0){
+        wrap.querySelectorAll('.day-chip').forEach(c => c.classList.add('selected'));
+      }
+    } else {
+      lbl.textContent = 'Plan for day(s) this week';
+      btn.textContent = 'Add to plan';
+    }
   });
   const updatePreview = () => {
     const qty = parseFloat(document.getElementById('planServingsLogged').value) || 0;
@@ -2576,11 +2744,26 @@ function pickFoodForPlan(f){
   updatePreview();
   document.getElementById('planConfirmAddBtn').addEventListener('click', async () => {
     const qty = parseFloat(document.getElementById('planServingsLogged').value) || 1;
-    const dates = [...wrap.querySelectorAll('.day-chip.selected')].map(c => c.dataset.date);
-    if(dates.length === 0){ toast('Pick at least one day'); return; }
+    const selectedChips = [...wrap.querySelectorAll('.day-chip.selected')];
+    if(selectedChips.length === 0){ toast('Pick at least one day'); return; }
     const meal = document.getElementById('planMealPicker').value;
     const nutrientPayload = {};
     NUTRIENT_COLS.forEach(k => nutrientPayload[k] = (f[k]||0)*qty);
+    if(permCb.checked){
+      const weekdays = selectedChips.map(c => parseInt(c.dataset.wd));
+      await api('/api/standing-meals', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+        person: currentPerson, meal, weekdays, start_date: localDateStr(),
+        name: f.name, brand: f.brand, serving_qty: f.serving_qty, serving_unit: f.serving_unit,
+        servings_planned: qty, calories: f.calories*qty, protein: f.protein*qty,
+        carbs: f.carbs*qty, fat: f.fat*qty, ...nutrientPayload, source: f.source || f._tag,
+      })});
+      wrap.innerHTML = '';
+      planPickedFood = null;
+      toast(`Saved ${f.name} as a permanent ${meal}`);
+      renderPlanWeek();
+      return;
+    }
+    const dates = selectedChips.map(c => c.dataset.date);
     for(const date of dates){
       await api('/api/plan', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
         person: currentPerson, date, meal,
@@ -3413,7 +3596,7 @@ async function shareProgress(){
   const first = conv(points[0].y), last = conv(points[points.length-1].y);
   const change = last - first;
   const sign = change > 0 ? '+' : '';
-  const rangeLabel = {week:'past week', month:'past month', year:'past year'}[wRange];
+  const rangeLabel = {week:'past week', month:'past month', year:'past year', all:'all time'}[wRange];
 
   // Re-render the same SVG the page shows, but as its own standalone markup
   // (not the live #wChartHost node) so serializing it to an <img> doesn't
@@ -3544,8 +3727,7 @@ function weightSeriesForRange(range){
     const from = addDays(today, -30);
     return weightEntries.filter(e => e.date >= from).map(e => ({y: e.lb, label: e.date.slice(5), date: e.date}));
   }
-  const from = addDays(today, -365);
-  const recent = weightEntries.filter(e => e.date >= from);
+  const recent = range === 'all' ? weightEntries : weightEntries.filter(e => e.date >= addDays(today, -365));
   const bins = {};
   recent.forEach(e => { const k = monthKey(e.date); (bins[k]=bins[k]||[]).push(e.lb); });
   return Object.keys(bins).sort().map(k => ({y: bins[k].reduce((a,b)=>a+b,0)/bins[k].length, label:k}));
@@ -3805,8 +3987,7 @@ function bmiSeriesForRange(range){
     const from = addDays(today, -30);
     return weightEntries.filter(e => e.date >= from).map(toPt);
   }
-  const from = addDays(today, -365);
-  const recent = weightEntries.filter(e => e.date >= from);
+  const recent = range === 'all' ? weightEntries : weightEntries.filter(e => e.date >= addDays(today, -365));
   const bins = {};
   recent.forEach(e => { const k = monthKey(e.date); (bins[k]=bins[k]||[]).push(bmiFor(e.lb, h)); });
   return Object.keys(bins).sort().map(k => ({y: bins[k].reduce((a,b)=>a+b,0)/bins[k].length, label:k}));
@@ -4792,7 +4973,9 @@ document.getElementById('coachRedoBtn').addEventListener('click', async () => {
   catch(err){ toast(err.message); }
 });
 
-loadPeople(localStorage.getItem(LAST_PERSON_KEY)).then(() => { if(location.hash === '#coach') switchNav('coach'); });
+document.getElementById('workoutOpenGuideBtn')?.addEventListener('click', () => switchNav('guide'));
+loadPeople(localStorage.getItem(LAST_PERSON_KEY)).then(() => { if(location.hash === '#coach') switchNav('coach'); else if(location.hash === '#guide') switchNav('guide'); });
 </script>
+<script src="/workout-guide.js"></script>
 </body>
 </html>

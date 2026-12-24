@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sqlite3
+import workout_guide
 import ssl
 import uuid
 import urllib.request
@@ -255,6 +256,42 @@ def init_db():
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS standing_meals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            person TEXT NOT NULL,
+            meal TEXT NOT NULL,
+            weekdays TEXT NOT NULL DEFAULT '0,1,2,3,4,5,6',
+            name TEXT NOT NULL,
+            brand TEXT,
+            serving_qty REAL NOT NULL,
+            serving_unit TEXT NOT NULL,
+            servings_planned REAL NOT NULL DEFAULT 1,
+            calories REAL NOT NULL,
+            protein REAL NOT NULL,
+            carbs REAL NOT NULL,
+            fat REAL NOT NULL,
+            source TEXT,
+            ingredients TEXT,
+            instructions TEXT,
+            start_date TEXT
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_standing_person ON standing_meals(person)"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS standing_meal_skips (
+            person TEXT NOT NULL,
+            standing_id INTEGER NOT NULL,
+            date TEXT NOT NULL,
+            PRIMARY KEY (person, standing_id, date)
+        )
+        """
+    )
     _coach_init_tables(conn)
 
     # additive migrations for columns introduced after the initial release;
@@ -266,9 +303,12 @@ def init_db():
         if column not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
-    for table in ("custom_foods", "diary_entries", "food_cache", "planned_meals"):
+    for table in ("custom_foods", "diary_entries", "food_cache", "planned_meals", "standing_meals"):
         for col in ("sodium", "sugar", "fiber", *EXTRA_NUTRIENTS):
             add_column_if_missing(table, col, "REAL NOT NULL DEFAULT 0")
+    add_column_if_missing("standing_meals", "ingredients", "TEXT")
+    add_column_if_missing("standing_meals", "instructions", "TEXT")
+    add_column_if_missing("standing_meals", "start_date", "TEXT")
     add_column_if_missing("goals", "sodium", "REAL")
     add_column_if_missing("goals", "water_oz", "REAL")
     for col in EXTRA_NUTRIENTS:
@@ -501,6 +541,103 @@ UNIT_GRAM_CAPS = {
 DEFAULT_UNIT_GRAM_CAP = 400
 
 
+def _parse_weekdays_csv(val):
+    if isinstance(val, (list, tuple, set)):
+        days = {int(x) for x in val if str(x).strip().isdigit() and 0 <= int(x) <= 6}
+    elif isinstance(val, str) and val.strip():
+        days = {
+            int(p.strip())
+            for p in val.split(",")
+            if p.strip().isdigit() and 0 <= int(p.strip()) <= 6
+        }
+    else:
+        days = set()
+    return sorted(days) if days else [0, 1, 2, 3, 4, 5, 6]
+
+
+def _parse_json_str_list(val):
+    if isinstance(val, list):
+        return [i.strip() for i in val if isinstance(i, str) and i.strip()]
+    if not val:
+        return []
+    try:
+        parsed = json.loads(val)
+        return [i.strip() for i in parsed if isinstance(i, str) and i.strip()] if isinstance(parsed, list) else []
+    except (json.JSONDecodeError, TypeError):
+        return []
+
+
+def _expand_standing_meals(conn, person, start, end):
+    try:
+        d_start = datetime.date.fromisoformat(start)
+        d_end = datetime.date.fromisoformat(end)
+    except (ValueError, TypeError):
+        return []
+    if d_start > d_end or (d_end - d_start).days > 366:
+        return []
+    rows = conn.execute(
+        "SELECT id, meal, weekdays, name, brand, serving_qty, serving_unit, servings_planned, "
+        f"calories, protein, carbs, fat, ingredients, instructions, start_date, {', '.join(NUTRIENT_COLS)} "
+        "FROM standing_meals WHERE person=? ORDER BY id",
+        (person,),
+    ).fetchall()
+    if not rows:
+        return []
+    skips = {
+        (r["standing_id"], r["date"])
+        for r in conn.execute(
+            "SELECT standing_id, date FROM standing_meal_skips "
+            "WHERE person=? AND date >= ? AND date <= ?",
+            (person, start, end),
+        ).fetchall()
+    }
+    prepared = []
+    for r in rows:
+        d = dict(r)
+        d["_wd"] = set(_parse_weekdays_csv(d.get("weekdays")))
+        d["ingredients"] = _parse_json_str_list(d.get("ingredients"))
+        d["instructions"] = _parse_json_str_list(d.get("instructions"))
+        prepared.append(d)
+
+    out = []
+    cur_d = d_start
+    while cur_d <= d_end:
+        d_str = cur_d.isoformat()
+        wd = cur_d.weekday()
+        for sm in prepared:
+            if sm["start_date"] and d_str < sm["start_date"]:
+                continue
+            if wd not in sm["_wd"]:
+                continue
+            if (sm["id"], d_str) in skips:
+                continue
+            entry = {
+                "id": None,
+                "standing": True,
+                "standing_id": sm["id"],
+                "weekdays": sm["weekdays"],
+                "start_date": sm["start_date"],
+                "date": d_str,
+                "meal": sm["meal"],
+                "name": sm["name"],
+                "brand": sm["brand"],
+                "serving_qty": sm["serving_qty"],
+                "serving_unit": sm["serving_unit"],
+                "servings_planned": sm["servings_planned"],
+                "calories": sm["calories"],
+                "protein": sm["protein"],
+                "carbs": sm["carbs"],
+                "fat": sm["fat"],
+                "ingredients": list(sm["ingredients"]),
+                "instructions": list(sm["instructions"]),
+            }
+            for c in NUTRIENT_COLS:
+                entry[c] = sm[c]
+            out.append(entry)
+        cur_d += datetime.timedelta(days=1)
+    return out
+
+
 def _get_planned_meals_for_range(person, start, end):
     conn = get_db()
     rows = conn.execute(
@@ -508,8 +645,21 @@ def _get_planned_meals_for_range(person, start, end):
         "WHERE person=? AND date>=? AND date<=? ORDER BY date, meal",
         (person, start, end),
     ).fetchall()
+    standing = _expand_standing_meals(conn, person, start, end)
     conn.close()
-    return [dict(r) for r in rows]
+    out = [dict(r) for r in rows]
+    for sm in standing:
+        out.append(
+            {
+                "date": sm["date"],
+                "meal": sm["meal"],
+                "name": sm["name"],
+                "brand": sm["brand"],
+                "standing": True,
+            }
+        )
+    out.sort(key=lambda x: (x["date"], x["meal"]))
+    return out
 
 
 def _classify_bp(sys_, dia):
@@ -794,6 +944,13 @@ def _build_coach_profile_text(person, goals):
             ).fetchall()
         }
     )
+    planned_past_rows = conn.execute(
+        "SELECT date, activity, duration_min FROM planned_exercises WHERE person=? AND date>=? AND date<? ORDER BY date",
+        (person, window_start, today.isoformat()),
+    ).fetchall()
+    coach_row = conn.execute(
+        "SELECT profile_json FROM coach_profile WHERE person=?", (person,)
+    ).fetchone()
     conn.close()
 
     lines = []
@@ -831,6 +988,17 @@ def _build_coach_profile_text(person, goals):
         else "Equipment available at home: not specified, assume bodyweight-only"
     )
     lines.append(f"Preferred daily workout start time: {_workout_start_time(goals)}")
+    if coach_row and coach_row["profile_json"]:
+        try:
+            cp = json.loads(coach_row["profile_json"])
+            notes = [str(n).strip() for n in (cp.get("notes") or []) if str(n).strip()]
+            act_bg = (cp.get("answers") or {}).get("activity")
+            if act_bg:
+                lines.append(f"Daily activity background: {act_bg}")
+            if notes:
+                lines.append("Coaching & training notes: " + " | ".join(notes))
+        except (ValueError, TypeError):
+            pass
 
     if bp_rows:
         latest = bp_rows[-1]
@@ -872,25 +1040,35 @@ def _build_coach_profile_text(person, goals):
 
     if exercise_rows:
         weeks = {}
+        week_days = {}
         for r in exercise_rows:
-            week_start = datetime.date.fromisoformat(r["date"]) - datetime.timedelta(
-                days=datetime.date.fromisoformat(r["date"]).weekday()
-            )
-            w = weeks.setdefault(week_start.isoformat(), {})
+            d_obj = datetime.date.fromisoformat(r["date"])
+            ws = (d_obj - datetime.timedelta(days=d_obj.weekday())).isoformat()
+            w = weeks.setdefault(ws, {})
             a = w.setdefault(r["activity"], {"count": 0, "total_min": 0})
             a["count"] += 1
             a["total_min"] += r["duration_min"] or 0
+            week_days.setdefault(ws, set()).add(r["date"])
+        skipped_by_week = {}
+        for r in planned_past_rows:
+            d_obj = datetime.date.fromisoformat(r["date"])
+            ws = (d_obj - datetime.timedelta(days=d_obj.weekday())).isoformat()
+            skipped_by_week.setdefault(ws, set()).add(r["date"])
         week_lines = []
         for week_start in sorted(weeks):
             acts = weeks[week_start]
+            done_days = len(week_days.get(week_start, set()))
+            missed_days = len(skipped_by_week.get(week_start, set()) - week_days.get(week_start, set()))
+            adherence = f"{done_days} active day(s) completed" + (f", {missed_days} planned day(s) missed" if missed_days else ", all planned days completed")
             desc = "; ".join(
-                f"{name} x{a['count']}, avg {a['total_min'] / a['count']:.0f} min"
+                f"{name} x{a['count']} (avg {a['total_min'] / a['count']:.0f} min)"
                 for name, a in acts.items()
             )
-            week_lines.append(f"  Week of {week_start}: {desc}")
+            week_lines.append(f"  Week of {week_start} [{adherence}]: {desc}")
         lines.append(
-            "Exercise history, oldest to most recent week (use this to judge whether to "
-            "hold, increase, or ease the load -- this is the whole point of asking):"
+            "Exercise history, oldest to most recent week (use this exact completed log -- "
+            "including any sets/reps/weights in the activity names -- to progressively scale "
+            "next week up when workouts were completed, or hold steady if sessions were missed):"
         )
         lines.extend(week_lines)
     else:
@@ -928,38 +1106,52 @@ def _schedule_day_segments(segments, start_time):
 
 def _claude_generate_workout_plan(stats_text, timeout=90):
     prompt = (
-        "You are an experienced personal trainer and health coach, building this "
+        "You are an experienced strength & conditioning coach building this "
         "person's workout schedule for the coming week. You're given their whole "
-        "recent picture below -- weight/BMI trend, blood pressure, sleep, "
-        "medication adherence, food-logging consistency, and a week-by-week "
-        "exercise history -- specifically so you can make a real coaching "
-        "judgment call, not just repeat last week's plan. Use ONLY the numbers "
-        "given below -- never invent numbers not present here, and never give "
-        "medical diagnoses, medical clearance, or treatment advice. Do not state "
-        "or estimate calories burned -- the app computes that separately once a "
-        "workout is actually logged.\n\n"
-        "How to actually coach this, not just template it:\n"
-        "- If the exercise history shows the same activity/duration held steady "
-        "for 1-2+ weeks with no missed sessions, progress it -- a modest step up "
-        "in duration (e.g. +5 min) or a slightly harder variant, not a huge jump.\n"
-        "- If sessions were missed, duration dropped, or this is the first week "
-        "with real data, hold steady or ease back rather than pushing harder.\n"
-        "- Weigh their listed health conditions, BP trend, sleep, and BMI trend "
-        "together, not just exercise history in isolation -- e.g. rising BP or "
-        "poor sleep is a reason to keep intensity conservative even if exercise "
-        "history alone would suggest progressing.\n"
-        "- Favor their available equipment when it fits the exercise, use "
-        "lower-impact options and gradual starts if age/BMI/conditions indicate "
-        "elevated risk, and include at least 1-2 full rest days across the week.\n"
-        "- For each active day, break the session into short segments in order "
-        "-- a brief warm-up/stretch, the main activity, a brief cooldown -- so "
-        "it reads like a schedule starting at their preferred time. Give only "
-        "each segment's duration, never a clock time -- the app computes the "
-        "actual schedule from the start time and these durations.\n\n"
+        "recent picture below -- coaching & training notes, equipment, weight/BMI "
+        "trend, blood pressure, sleep, medication adherence, food-logging "
+        "consistency, and their exact week-by-week completed exercise history -- "
+        "so you can apply real progressive overload instead of repeating a static "
+        "template. Use ONLY the facts given below; never give medical diagnoses "
+        "or estimate calories burned (the app calculates calories when logged).\n\n"
+        "How to actually coach and scale this week:\n"
+        "- Honor their coaching/training notes and strength baseline FIRST. If their "
+        "notes say they have a strong baseline and want to build muscle / get stronger, "
+        "program real progressive strength workouts using their actual equipment -- "
+        "NOT timid 5-minute rehab workouts. Respect hypertension with joint-smart "
+        "form and steady breathing, not by under-training them.\n"
+        "- ALWAYS prescribe concrete single-target sets x reps on every strength move "
+        "(e.g. 'Pushups (3x14)', 'Kettlebell goblet squats 30 lb (3x14)', "
+        "'Kettlebell single-arm rows 30 lb (3x14/arm)', 'Kettlebell swings 30 lb (4x15)', "
+        "'Plank (3x50s)'). Do NOT write vague ranges like 12-15 -- pick one exact target "
+        "for this week so next week can progress cleanly from it.\n"
+        "- PROGRESSIVE OVERLOAD RULE: Look closely at the most recent week's completed "
+        "exercises and adherence:\n"
+        "  * If they completed 3+ active days (or most of their planned workouts) with "
+        "stable BP/sleep: PROGRESS the exercises they completed! Bump strength moves by "
+        "+2 reps/set (e.g. 3x12 -> 3x14 -> 3x16), +5 to 10s on planks, or +0.2 mph pace / "
+        "+3 min on flat treadmill walks (or brisk pace intervals). Once a move reaches 16-20 reps/set on bodyweight or "
+        "fixed kettlebell weight, step up to 4 sets (e.g. 4x12 -> 4x15) OR progress to a "
+        "harder variation (e.g. Decline Pushups, Tempo/Pause Goblet Squats, Bulgarian Split "
+        "Squats, Single-Arm KB Clean & Press, Weighted Situps, KB Gorilla Rows, Single-Leg RDLs).\n"
+        "  * If they missed most of the week or BP/sleep spiked badly: HOLD last week's "
+        "numbers steady instead of jumping ahead.\n"
+        "- Structure a balanced 7-day week: 3 Strength days (Push/Legs/Triceps + Pull/Hinge/Biceps), "
+        "2 dedicated Cardio days (honor their training notes for which cardio modality fits each day -- e.g. PSVR2 VR Cardio 25-30 min on days off using Beat Saber / Pistol Whip / Synth Riders Force Mode / OhShape, and flat treadmill brisk walk or pace intervals 20-30 min on workdays; "
+        "NEVER prescribe incline on a flat/no-incline treadmill; progress duration +3 min or pace/difficulty when completed consistently) + carries/core, and 2 Rest/Recovery Yoga days "
+        "(Strength & Mobility Yoga on yoga mat - 18, optionally paired with Full-Body Stretching - 12). Alternate Strength and Cardio/Recovery days so they "
+        "don't stack heavy lifting back-to-back without recovery, using their home equipment.\n"
+        "- For each active strength day, write 4-6 segments in order: a 5-min warm-up stretch, "
+        "3-4 main strength/core moves with sets x reps, and a 5-min cooldown stretch. "
+        "On recovery days, schedule 'Strength & Mobility Yoga (9-pose poster) - 18' or 'Full-Body Stretching (12-stretch poster) - 12'. "
+        "If their training notes include daily Zen/Stoic Meditation, ALWAYS append 'Zen/Stoic Meditation - <minutes>' "
+        "as the final segment every day, ramping gradually as logged consistently (5 min -> 8 min -> 10 min -> 12 min -> 15 min cap). "
+        "Give only each segment's duration in whole minutes after ' - ' at the end of the line, "
+        "never a clock time.\n\n"
         f"Data:\n{stats_text}\n\n"
         "Respond in exactly this format and nothing else: each of the 7 days (Monday through "
         "Sunday, in order) as its own line-starting heading, followed by either the single word "
-        "'Rest' on its own line, or 2-4 lines of '<segment name> - <duration minutes>':\n"
+        "'Rest' on its own line, or 1-8 lines of '<segment name> - <duration minutes>':\n"
         + "\n".join(f"{d}\n<segments or Rest>" for d in WORKOUT_DAYS)
     )
     text = None
@@ -969,7 +1161,7 @@ def _claude_generate_workout_plan(stats_text, timeout=90):
             body = json.dumps(
                 {
                     "model": ANTHROPIC_MODEL,
-                    "max_tokens": 1500,
+                    "max_tokens": 4096,
                     "messages": [{"role": "user", "content": prompt}],
                 }
             ).encode()
@@ -987,7 +1179,7 @@ def _claude_generate_workout_plan(stats_text, timeout=90):
                 data = json.loads(resp.read())
             text = "\n".join(
                 b["text"] for b in data.get("content", []) if b.get("type") == "text"
-            )
+            ).strip() or None
         except (
             urllib.error.URLError,
             TimeoutError,
@@ -1012,18 +1204,18 @@ def _claude_generate_workout_plan(stats_text, timeout=90):
     # Split on day-name headings to get each day's raw block of lines.
     positions = []
     for day in WORKOUT_DAYS:
-        m = re.search(rf"^\s*{day}\s*$", text, re.IGNORECASE | re.MULTILINE)
+        m = re.search(
+            rf"^\s*(?:#+\s*)?(?:\*\*)?{day}(?:\*\*)?\s*:?\s*$",
+            text,
+            re.IGNORECASE | re.MULTILINE,
+        )
         if m:
-            positions.append((day, m.end()))
+            positions.append((day, m.start(), m.end()))
     positions.sort(key=lambda p: p[1])
 
     blocks = {}
-    for i, (day, end) in enumerate(positions):
-        stop = (
-            positions[i + 1][1] - len(positions[i + 1][0])
-            if i + 1 < len(positions)
-            else len(text)
-        )
+    for i, (day, _start, end) in enumerate(positions):
+        stop = positions[i + 1][1] if i + 1 < len(positions) else len(text)
         blocks[day] = text[end:stop]
 
     days = []
@@ -1031,19 +1223,28 @@ def _claude_generate_workout_plan(stats_text, timeout=90):
         block = blocks.get(day, "")
         segments = []
         for line in block.splitlines():
-            line = line.strip(" -\t*")
+            line = line.strip(" -\t*•")
             if not line or line.lower() == "rest":
                 continue
-            parts = [p.strip() for p in line.rsplit("-", 1)]
-            if len(parts) != 2:
-                continue
-            dur_match = re.search(r"\d+", parts[1])
-            if not dur_match:
+            m = re.search(r"\s+[-–—]\s*(\d+)\s*(?:min(?:s|utes?)?|m)?\s*$", line, re.IGNORECASE)
+            if m:
+                act_text = line[:m.start()].strip(" -–—")
+                dur_val = int(m.group(1))
+            else:
+                parts = [pt.strip() for pt in line.rsplit("-", 1)]
+                if len(parts) != 2:
+                    continue
+                dur_match = re.search(r"\d+", parts[1])
+                if not dur_match:
+                    continue
+                act_text = parts[0].strip(" -")
+                dur_val = int(dur_match.group())
+            if not act_text or dur_val <= 0:
                 continue
             segments.append(
                 {
-                    "activity": parts[0].strip(" -"),
-                    "duration_min": int(dur_match.group()),
+                    "activity": act_text,
+                    "duration_min": dur_val,
                 }
             )
         days.append({"day": day.title(), "segments": segments})
@@ -1215,7 +1416,7 @@ def _coach_chat(messages, system=None, tools=None, timeout=90):
 
 
 def _ollama_generate_lines(prompt, timeout=60):
-    """Local LLM (see OLLAMA_URL), reached over the LAN.
+    """Local LLM via Ollama (see OLLAMA_URL), reached over the LAN.
     Used ONLY for creative dish-name ideas -- every nutrition number shown to
     the user still comes from USDA/OFF, never from the model, since a small local
     model has no business inventing calorie counts for a health tracker."""
@@ -1267,7 +1468,7 @@ def _simplify_produce_line(name):
     """'50g mashed avocado' or '1/4 avocado, sliced' names a per-serving
     fraction of a whole piece of produce, not a real shopping quantity -- an
     avocado is bought whole regardless of how many sandwiches used a slice of
-    it (e.g. 'Avocado slice x5' -> 'Avocado').
+    it (e.g. collapsing 'Avocado slice x5' -> 'Avocado').
     Returns the plain produce name to substitute, or None to leave the line
     untouched -- e.g. a bare '2 avocados' with no portion wording is already
     a real shopping quantity."""
@@ -1630,8 +1831,12 @@ COACH_LOG_EXERCISE_TOOL = {
 
 def _estimate_met(activity, intensity=None):
     low = (activity or "").lower()
+    if re.search(r"meditat|zazen|mindful|breathwork", low):
+        return 1.0
     if re.search(r"stretch|cooldown|cool down|warm-up|warm up|warmup|mobility", low):
         return 2.5
+    if re.search(r"psvr|vr cardio|vr workout|vr fitness|beat saber|pistol whip|synth riders|ohshape|drums rock|kayak vr|crisis brigade", low):
+        return 7.5 if intensity == "vigorous" else (4.0 if intensity == "light" else 6.0)
     if re.search(r"pushup|push-up|push up|situp|sit-up|sit up|squat|burpee|lunge|plank|crunch|jumping jack|calisthenics|bodyweight", low):
         return 8.0 if intensity == "vigorous" else (4.5 if intensity == "light" else 6.5)
     if re.search(r"kettlebell|\bkb\b", low):
@@ -2618,8 +2823,8 @@ def _coach_run_turn_inner(person, prof, today, user_text):
         text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
         tool_uses = [b for b in content if b.get("type") == "tool_use"]
         if not tool_uses:
-            # Repeat guard: smaller models sometimes repeat their previous suggestion
-            # word for word. One retry, told so.
+            # Repeat guard: small models can answer "I'm at the grocery store with 30 minutes"
+            # with its previous suggestion word for word. One retry, told so.
             prev_texts = [h["content"] for h in history if h["role"] == "assistant"][
                 -2:
             ]
@@ -3587,6 +3792,14 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self._file(
                 os.path.join(STATIC_DIR, "zxing.min.js"), "application/javascript"
             )
+        elif path == "/workout-guide.css":
+            self._file(
+                os.path.join(STATIC_DIR, "workout-guide.css"), "text/css; charset=utf-8"
+            )
+        elif path == "/workout-guide.js":
+            self._file(
+                os.path.join(STATIC_DIR, "workout-guide.js"), "application/javascript; charset=utf-8"
+            )
         elif path == "/api/people":
             self.h_get_people()
         elif path == "/api/weight":
@@ -3605,6 +3818,8 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self.h_get_recent_foods(qs)
         elif path == "/api/plan":
             self.h_get_plan(qs)
+        elif path == "/api/standing-meals":
+            self.h_get_standing_meals(qs)
         elif path == "/api/water":
             self.h_get_water(qs)
         elif path == "/api/exercise":
@@ -3625,6 +3840,8 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self.h_get_health_synopsis(qs)
         elif path == "/api/workout-suggestion":
             self.h_get_workout_suggestion(qs)
+        elif path == "/api/workout-guide/week":
+            self.h_get_workout_guide_week(qs)
         elif path == "/api/coach":
             self.h_get_coach(qs)
         elif path == "/api/coach/photo":
@@ -3676,6 +3893,10 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self.h_post_planned_exercise_generate_week(body)
         elif path == "/api/plan":
             self.h_post_plan(body)
+        elif path == "/api/standing-meals":
+            self.h_post_standing_meal(body)
+        elif path == "/api/standing-meals/skip":
+            self.h_post_standing_meal_skip(body)
         elif path == "/api/plan/shopping-list":
             self.h_post_plan_shopping_list(body)
         elif path == "/api/plan/generate-recipe":
@@ -3765,6 +3986,10 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self.h_delete_planned_exercise(qs)
         elif path == "/api/plan":
             self.h_delete_plan(qs)
+        elif path == "/api/standing-meals":
+            self.h_delete_standing_meal(qs)
+        elif path == "/api/standing-meals/skip":
+            self.h_delete_standing_meal_skip(qs)
         elif path == "/api/bp":
             self.h_delete_bp(qs)
         elif path == "/api/medications":
@@ -4161,24 +4386,153 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             "FROM planned_meals WHERE person=? AND date >= ? AND date <= ? ORDER BY date, id",
             (person, start, end),
         ).fetchall()
+        standing_rows = _expand_standing_meals(conn, person, start, end)
         conn.close()
         out = []
         for r in rows:
             d = dict(r)
-            try:
-                d["ingredients"] = (
-                    json.loads(d["ingredients"]) if d["ingredients"] else []
-                )
-            except (json.JSONDecodeError, TypeError):
-                d["ingredients"] = []
-            try:
-                d["instructions"] = (
-                    json.loads(d["instructions"]) if d["instructions"] else []
-                )
-            except (json.JSONDecodeError, TypeError):
-                d["instructions"] = []
+            d["standing"] = False
+            d["standing_id"] = None
+            d["ingredients"] = _parse_json_str_list(d.get("ingredients"))
+            d["instructions"] = _parse_json_str_list(d.get("instructions"))
+            out.append(d)
+        out.extend(standing_rows)
+        meal_order = {m: i for i, m in enumerate(MEALS)}
+        out.sort(
+            key=lambda x: (
+                x["date"],
+                meal_order.get(x["meal"], 9),
+                0 if x.get("standing") else 1,
+                x.get("standing_id") or x.get("id") or 0,
+            )
+        )
+        self._json(out)
+
+    def h_get_standing_meals(self, qs):
+        person = safe_name((qs.get("person") or [""])[0])
+        if not person:
+            return self._error("invalid person")
+        conn = get_db()
+        rows = conn.execute(
+            "SELECT id, meal, weekdays, name, brand, serving_qty, serving_unit, servings_planned, "
+            f"calories, protein, carbs, fat, ingredients, instructions, start_date, {', '.join(NUTRIENT_COLS)} "
+            "FROM standing_meals WHERE person=? ORDER BY id",
+            (person,),
+        ).fetchall()
+        conn.close()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["weekdays_list"] = _parse_weekdays_csv(d.get("weekdays"))
+            d["ingredients"] = _parse_json_str_list(d.get("ingredients"))
+            d["instructions"] = _parse_json_str_list(d.get("instructions"))
             out.append(d)
         self._json(out)
+
+    def h_post_standing_meal(self, body):
+        person = safe_name(body.get("person", ""))
+        meal = body.get("meal", "")
+        name = (body.get("name") or "").strip()
+        if not person or not name:
+            return self._error("invalid payload")
+        if meal not in MEALS:
+            return self._error("invalid meal")
+        weekdays_list = _parse_weekdays_csv(body.get("weekdays"))
+        weekdays_csv = ",".join(str(d) for d in weekdays_list)
+        start_date = (body.get("start_date") or "").strip() or None
+        if start_date and not re.match(r"^\d{4}-\d{2}-\d{2}$", start_date):
+            return self._error("invalid start_date")
+        nutrient_vals = tuple(num(body.get(c)) for c in NUTRIENT_COLS)
+        ingredients = body.get("ingredients")
+        ingredients_json = (
+            json.dumps([i.strip() for i in ingredients if isinstance(i, str) and i.strip()])
+            if isinstance(ingredients, list)
+            else None
+        )
+        instructions = body.get("instructions")
+        instructions_json = (
+            json.dumps([i.strip() for i in instructions if isinstance(i, str) and i.strip()])
+            if isinstance(instructions, list)
+            else None
+        )
+        conn = get_db()
+        cur = conn.execute(
+            "INSERT INTO standing_meals(person, meal, weekdays, name, brand, serving_qty, "
+            f"serving_unit, servings_planned, calories, protein, carbs, fat, ingredients, instructions, start_date, "
+            f"{', '.join(NUTRIENT_COLS)}, source) "
+            f"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,{','.join('?' * len(NUTRIENT_COLS))},?)",
+            (
+                person,
+                meal,
+                weekdays_csv,
+                name,
+                body.get("brand"),
+                num(body.get("serving_qty"), 1),
+                body.get("serving_unit") or "serving",
+                num(body.get("servings_planned"), 1),
+                num(body.get("calories")),
+                num(body.get("protein")),
+                num(body.get("carbs")),
+                num(body.get("fat")),
+                ingredients_json,
+                instructions_json,
+                start_date,
+            )
+            + nutrient_vals
+            + (body.get("source"),),
+        )
+        new_id = cur.lastrowid
+        conn.commit()
+        conn.close()
+        self._json({"ok": True, "id": new_id})
+
+    def h_delete_standing_meal(self, qs):
+        person = safe_name((qs.get("person") or [""])[0])
+        entry_id = (qs.get("id") or [""])[0]
+        if not person or not entry_id.isdigit():
+            return self._error("invalid params")
+        conn = get_db()
+        conn.execute(
+            "DELETE FROM standing_meal_skips WHERE person=? AND standing_id=?",
+            (person, int(entry_id)),
+        )
+        conn.execute(
+            "DELETE FROM standing_meals WHERE id=? AND person=?",
+            (int(entry_id), person),
+        )
+        conn.commit()
+        conn.close()
+        self._json({"ok": True})
+
+    def h_post_standing_meal_skip(self, body):
+        person = safe_name(body.get("person", ""))
+        standing_id = body.get("standing_id")
+        date = body.get("date", "")
+        if not person or not str(standing_id).isdigit() or not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
+            return self._error("invalid payload")
+        conn = get_db()
+        conn.execute(
+            "INSERT OR IGNORE INTO standing_meal_skips(person, standing_id, date) VALUES (?,?,?)",
+            (person, int(standing_id), date),
+        )
+        conn.commit()
+        conn.close()
+        self._json({"ok": True})
+
+    def h_delete_standing_meal_skip(self, qs):
+        person = safe_name((qs.get("person") or [""])[0])
+        standing_id = (qs.get("standing_id") or [""])[0]
+        date = (qs.get("date") or [""])[0]
+        if not person or not standing_id.isdigit() or not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
+            return self._error("invalid params")
+        conn = get_db()
+        conn.execute(
+            "DELETE FROM standing_meal_skips WHERE person=? AND standing_id=? AND date=?",
+            (person, int(standing_id), date),
+        )
+        conn.commit()
+        conn.close()
+        self._json({"ok": True})
 
     def h_post_plan(self, body):
         person = safe_name(body.get("person", ""))
@@ -4192,16 +4546,22 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         nutrient_vals = tuple(num(body.get(c)) for c in NUTRIENT_COLS)
         ingredients = body.get("ingredients")
         ingredients_json = (
-            json.dumps([i for i in ingredients if isinstance(i, str) and i.strip()])
+            json.dumps([i.strip() for i in ingredients if isinstance(i, str) and i.strip()])
             if isinstance(ingredients, list)
+            else None
+        )
+        instructions = body.get("instructions")
+        instructions_json = (
+            json.dumps([i.strip() for i in instructions if isinstance(i, str) and i.strip()])
+            if isinstance(instructions, list)
             else None
         )
         conn = get_db()
         conn.execute(
             "INSERT INTO planned_meals(person, date, meal, name, brand, serving_qty, "
-            f"serving_unit, servings_planned, calories, protein, carbs, fat, ingredients, "
+            f"serving_unit, servings_planned, calories, protein, carbs, fat, ingredients, instructions, "
             f"{', '.join(NUTRIENT_COLS)}, source) "
-            f"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,{','.join('?' * len(NUTRIENT_COLS))},?)",
+            f"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,{','.join('?' * len(NUTRIENT_COLS))},?)",
             (
                 person,
                 date,
@@ -4216,6 +4576,7 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
                 num(body.get("carbs")),
                 num(body.get("fat")),
                 ingredients_json,
+                instructions_json,
             )
             + nutrient_vals
             + (body.get("source"),),
@@ -4246,11 +4607,15 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         if not HA_URL or not HA_TOKEN:
             return self._error("shopping list isn't configured on this server", 501)
         conn = get_db()
-        rows = conn.execute(
-            "SELECT name, brand, ingredients FROM planned_meals "
-            "WHERE person=? AND date >= ? AND date <= ?",
-            (person, start, end),
-        ).fetchall()
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT name, brand, ingredients FROM planned_meals "
+                "WHERE person=? AND date >= ? AND date <= ?",
+                (person, start, end),
+            ).fetchall()
+        ]
+        rows.extend(_expand_standing_meals(conn, person, start, end))
         conn.close()
         if not rows:
             return self._json({"ok": True, "added": 0, "skipped": 0})
@@ -4266,16 +4631,7 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         counts = {}
         bare_names = set()
         for r in rows:
-            items = []
-            if r["ingredients"]:
-                try:
-                    items = [
-                        i
-                        for i in json.loads(r["ingredients"])
-                        if isinstance(i, str) and i.strip()
-                    ]
-                except (json.JSONDecodeError, TypeError):
-                    items = []
+            items = _parse_json_str_list(r.get("ingredients"))
             keys = (
                 [(i.strip(), None) for i in items]
                 if items
@@ -4354,26 +4710,27 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
 
     def h_post_plan_generate_recipe(self, body):
         person = safe_name(body.get("person", ""))
+        standing_id = body.get("standing_id")
         entry_id = body.get("id")
-        if not person or not isinstance(entry_id, int):
+        if not person:
+            return self._error("invalid params")
+        if isinstance(standing_id, int):
+            table, row_id = "standing_meals", standing_id
+        elif isinstance(entry_id, int):
+            table, row_id = "planned_meals", entry_id
+        else:
             return self._error("invalid params")
         conn = get_db()
         row = conn.execute(
-            "SELECT id, name, brand, ingredients, instructions FROM planned_meals WHERE id=? AND person=?",
-            (entry_id, person),
+            f"SELECT id, name, brand, ingredients, instructions FROM {table} WHERE id=? AND person=?",
+            (row_id, person),
         ).fetchone()
         if not row:
             conn.close()
             return self._error("not found", 404)
 
-        def parsed(col):
-            try:
-                return json.loads(row[col]) if row[col] else []
-            except (json.JSONDecodeError, TypeError):
-                return []
-
-        existing_ingredients = parsed("ingredients")
-        existing_instructions = parsed("instructions")
+        existing_ingredients = _parse_json_str_list(row["ingredients"])
+        existing_instructions = _parse_json_str_list(row["instructions"])
         if existing_ingredients and existing_instructions:
             conn.close()
             return self._json(
@@ -4403,9 +4760,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             updates.append("instructions=?")
             params.append(json.dumps(instructions))
         if updates:
-            params.append(entry_id)
+            params.append(row_id)
             conn.execute(
-                f"UPDATE planned_meals SET {', '.join(updates)} WHERE id=?", params
+                f"UPDATE {table} SET {', '.join(updates)} WHERE id=?", params
             )
             conn.commit()
         conn.close()
@@ -4731,6 +5088,19 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         conn.commit()
         conn.close()
         self._json({"ok": True})
+
+    def h_get_workout_guide_week(self, qs):
+        person = safe_name((qs.get("person") or [""])[0])
+        start = (qs.get("start") or [None])[0]
+        client_date = (qs.get("client_date") or [None])[0]
+        if not person:
+            return self._error("invalid params")
+        conn = get_db()
+        try:
+            payload = workout_guide.build_week_payload(conn, person, start, client_date)
+        finally:
+            conn.close()
+        self._json(payload)
 
     # ---------- planned exercise (workout calendar) ----------
     def h_get_planned_exercise(self, qs):
