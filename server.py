@@ -7,6 +7,7 @@ import contextlib
 import datetime
 import difflib
 import http.client
+import io
 import json
 import os
 import py_compile
@@ -1682,50 +1683,141 @@ def _ollama_chat(messages, system=None, tools=None, timeout=90):
     return {"content": content}
 
 
+def _strip_thinking_blocks(messages):
+    """Remove Anthropic thinking / redacted_thinking blocks from message history.
+    Needed whenever the system prompt or tool list changes mid-loop, since
+    Anthropic binds thinking block signatures to the exact conversation prefix."""
+    stripped = []
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, list):
+            kept = [
+                b
+                for b in c
+                if not (
+                    isinstance(b, dict)
+                    and b.get("type") in ("thinking", "redacted_thinking")
+                )
+            ]
+            if kept:
+                stripped.append({"role": m["role"], "content": kept})
+        elif c:
+            stripped.append(m)
+    return stripped
+
+
 def _claude_chat(messages, system=None, tools=None, timeout=90, model=None):
     """Same {"content": [blocks]} in/out shape as _ollama_chat, against the
     Anthropic Messages API (raw HTTP like the rest of this stdlib-only app).
     Returned blocks (thinking included) go back to the API unchanged."""
-    clean = []
-    for m in messages:
-        c = m["content"]
-        if isinstance(c, str):
-            c = [{"type": "text", "text": c}] if c.strip() else []
+    def _build_clean(src, drop_thinking=False):
+        out = []
+        for m in src:
+            c = m["content"]
+            if isinstance(c, str):
+                c = [{"type": "text", "text": c}] if c.strip() else []
+            else:
+                has_thinking = any(
+                    isinstance(b, dict)
+                    and b.get("type") in ("thinking", "redacted_thinking")
+                    for b in c
+                )
+                if drop_thinking:
+                    c = [
+                        b
+                        for b in c
+                        if not (
+                            isinstance(b, dict)
+                            and b.get("type") in ("thinking", "redacted_thinking")
+                        )
+                        and not (
+                            isinstance(b, dict)
+                            and b.get("type") == "text"
+                            and not (b.get("text") or "").strip()
+                        )
+                    ]
+                elif has_thinking:
+                    # Keep signed thinking turns intact so prefix signatures stay valid
+                    c = list(c)
+                else:
+                    c = [
+                        b
+                        for b in c
+                        if not (
+                            isinstance(b, dict)
+                            and b.get("type") == "text"
+                            and not (b.get("text") or "").strip()
+                        )
+                    ]
+            if c:
+                out.append({"role": m["role"], "content": c})
+        return out
+
+    def _send(clean_msgs):
+        body = {
+            "model": model or COACH_MODEL,
+            "max_tokens": 16000,
+            "messages": clean_msgs,
+            "output_config": {"effort": "low"},
+        }
+        if system:
+            body["system"] = system
+        if tools:
+            body["tools"] = tools
+        req = urllib.request.Request(
+            f"{ANTHROPIC_BASE_URL}/v1/messages",
+            data=json.dumps(body).encode(),
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "x-api-key": ANTHROPIC_API_KEY,
+                "anthropic-version": "2023-06-01",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read()), body["model"]
+
+    clean = _build_clean(messages, drop_thinking=False)
+    try:
+        data, used_model = _send(clean)
+    except urllib.error.HTTPError as e:
+        err_bytes = b""
+        if e.fp is not None:
+            with contextlib.suppress(Exception):
+                err_bytes = e.read()
+        err_text = err_bytes.decode("utf-8", errors="replace")
+        has_thinking = any(
+            isinstance(m.get("content"), list)
+            and any(
+                isinstance(b, dict)
+                and b.get("type") in ("thinking", "redacted_thinking")
+                for b in m["content"]
+            )
+            for m in clean
+        )
+        if (
+            e.code == 400
+            and has_thinking
+            and "thinking" in err_text.lower()
+            and (
+                "signature" in err_text.lower()
+                or "bound to a different conversation" in err_text.lower()
+                or "prefix_mismatch" in err_text.lower()
+            )
+        ):
+            _log_error(
+                "coach-claude thinking signature mismatch; retrying without prior thinking blocks"
+            )
+            data, used_model = _send(_build_clean(messages, drop_thinking=True))
         else:
-            c = [
-                b
-                for b in c
-                if not (b.get("type") == "text" and not (b.get("text") or "").strip())
-            ]
-        if c:
-            clean.append({"role": m["role"], "content": c})
-    body = {
-        "model": model or COACH_MODEL,
-        "max_tokens": 16000,
-        "messages": clean,
-        "output_config": {"effort": "low"},
-    }
-    if system:
-        body["system"] = system
-    if tools:
-        body["tools"] = tools
-    req = urllib.request.Request(
-        f"{ANTHROPIC_BASE_URL}/v1/messages",
-        data=json.dumps(body).encode(),
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "x-api-key": ANTHROPIC_API_KEY,
-            "anthropic-version": "2023-06-01",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read())
+            raise urllib.error.HTTPError(
+                e.url, e.code, e.msg, e.hdrs, io.BytesIO(err_bytes)
+            ) from None
     if data.get("stop_reason") == "refusal":
         raise ValueError("model refused")
     u = data.get("usage") or {}
     print(
-        f"coach-claude {body['model']} in={u.get('input_tokens')} out={u.get('output_tokens')}",
+        f"coach-claude {used_model} in={u.get('input_tokens')} out={u.get('output_tokens')}",
         flush=True,
     )
     return {"content": data.get("content") or []}
@@ -3367,19 +3459,32 @@ def _coach_run_turn_inner(person, prof, today, user_text):
         created.append(_coach_add_message(person, "user", user_text))
         user_saved = True
 
+    def _coach_tools_and_system():
+        mode = _coach_mode(person, prof)
+        if prof["status"] == "intake":
+            t = COACH_INTAKE_TOOLS
+        elif mode == "fitness":
+            t = COACH_FITNESS_ACTIVE_TOOLS
+        else:
+            t = COACH_ACTIVE_TOOLS
+        return (prof["status"], mode), t, _coach_system_prompt(person, prof, today)
+
+    # Keep system prompt & tool list stable within a turn so Anthropic's
+    # thinking-block prefix signatures stay valid across tool-use loops
+    # (record_intake / remember already report what changed via tool_result).
+    # Only rebuild when status or mode transitions, stripping prior thinking
+    # blocks whenever the prefix changes.
+    prompt_key, tools, system = _coach_tools_and_system()
+
     deadline = time.monotonic() + 150.0  # Well below browser fetch ~300s cutoff
     for _ in range(4):
         remaining = deadline - time.monotonic()
         if remaining < 12:
             break
-        mode = _coach_mode(person, prof)
-        if prof["status"] == "intake":
-            tools = COACH_INTAKE_TOOLS
-        elif mode == "fitness":
-            tools = COACH_FITNESS_ACTIVE_TOOLS
-        else:
-            tools = COACH_ACTIVE_TOOLS
-        system = _coach_system_prompt(person, prof, today)
+        cur_key = (prof["status"], _coach_mode(person, prof))
+        if cur_key != prompt_key:
+            prompt_key, tools, system = _coach_tools_and_system()
+            messages = _strip_thinking_blocks(messages)
         resp = _coach_chat(
             messages, system=system, tools=tools, timeout=min(110, max(15, int(remaining)))
         )

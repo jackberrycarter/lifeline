@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.25.1",
+  "version": "2026.12.25.2",
   "released": "2026-12-25",
-  "summary": "Fixed Coach 'Failed to fetch' crashes/timeouts, added Workout-Only mode & Fitness Coach with workout plan cards and desktop reminders, and upgraded Visual Workout Guide with 10 new core/strength illustrations and clean fallback cards."
+  "summary": "Fixed Coach thinking-block signature error during Claude intake and tool calls, and fixed Windows Start Menu updater encoding issue."
 }
