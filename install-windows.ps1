@@ -1,4 +1,4 @@
-﻿# Lifeline — Windows 11 Easy Installer & Updater
+# Lifeline - Windows 11 Easy Installer & Updater
 # Run directly in PowerShell:
 #   irm https://raw.githubusercontent.com/jackberrycarter/lifeline/main/install-windows.ps1 | iex
 # Or double-click Install-Lifeline.bat from the downloaded ZIP.
@@ -31,7 +31,7 @@ if ($IsUpdate) {
 }
 Write-Host "==============================================" -ForegroundColor Cyan
 Write-Host "Private self-hosted nutrition, fitness & health tracker."
-Write-Host "No subscriptions, no Docker needed — everything stays on your PC."
+Write-Host "No subscriptions, no Docker needed - everything stays on your PC."
 Write-Host ""
 
 function Find-Python {
@@ -99,7 +99,7 @@ if ($IsUpdate) {
             $BindHost = $Matches[1]
         }
     }
-    Write-Ok "Existing install detected — keeping your network setting ($BindHost) and health data untouched."
+    Write-Ok "Existing install detected - keeping your network setting ($BindHost) and health data untouched."
 } else {
     Write-Step "Checking network access preference..."
     Write-Host "    By default, Lifeline runs on THIS PC only (zero firewall popups, no admin password needed)."
@@ -175,7 +175,7 @@ if (Test-Path $verPath) {
         if ($verObj.version) { $InstalledVersion = " (v$($verObj.version))" }
     } catch {}
 }
-Write-Ok "App files installed$InstalledVersion — your database in $DataDir was left untouched."
+Write-Ok "App files installed$InstalledVersion - your database in $DataDir was left untouched."
 
 # Silent background launcher
 $PyW = $Py.PythonW
@@ -199,18 +199,25 @@ $ErrorActionPreference = "Stop"
 Write-Host ""
 Write-Host "=== Updating Lifeline ===" -ForegroundColor Cyan
 Write-Host "Downloading the latest version from GitHub (your health data is never touched)..."
+$tmpInstaller = $null
 try {
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
-    $script = (Invoke-WebRequest -Uri "https://raw.githubusercontent.com/jackberrycarter/lifeline/main/install-windows.ps1" -UseBasicParsing).Content
-    Invoke-Expression $script
+    $tmpInstaller = Join-Path $env:TEMP ("lifeline-install-" + [guid]::NewGuid().ToString("N") + ".ps1")
+    $cb = Get-Date -Format "yyyyMMddHHmmss"
+    Invoke-WebRequest -Uri "https://raw.githubusercontent.com/jackberrycarter/lifeline/main/install-windows.ps1?t=$cb" -OutFile $tmpInstaller -UseBasicParsing
+    & $tmpInstaller
 } catch {
     Write-Host ""
     Write-Host "Update failed: $($_.Exception.Message)" -ForegroundColor Red
+} finally {
+    if ($tmpInstaller -and (Test-Path $tmpInstaller)) {
+        Remove-Item -Path $tmpInstaller -Force -ErrorAction SilentlyContinue
+    }
 }
 Write-Host ""
 Read-Host "Press Enter to close"
 '@
-Set-Content -Path $UpdatePs1 -Value $UpdateContent -Encoding UTF8
+Set-Content -Path $UpdatePs1 -Value $UpdateContent -Encoding ASCII
 
 $UninstallPs1 = Join-Path $InstallRoot "Uninstall-Lifeline.ps1"
 $UninstallContent = @'
@@ -243,7 +250,7 @@ if ($delData -match "^[Yy]") {
 Write-Host "Lifeline has been uninstalled." -ForegroundColor Green
 Read-Host "Press Enter to close"
 '@
-Set-Content -Path $UninstallPs1 -Value $UninstallContent -Encoding UTF8
+Set-Content -Path $UninstallPs1 -Value $UninstallContent -Encoding ASCII
 
 Write-Step "Creating auto-start and Start Menu shortcuts..."
 $WshShell = New-Object -ComObject WScript.Shell
@@ -286,7 +293,7 @@ if ($AskFirewall) {
             Start-Process powershell -Verb RunAs -Wait -ArgumentList "-NoProfile -Command `"New-NetFirewallRule -DisplayName 'Lifeline Health Tracker (Port $Port)' -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow -Profile Private -ErrorAction SilentlyContinue`""
             Write-Ok "Windows Firewall rule added for Private (home) networks."
         } catch {
-            Write-Warn "Skipped firewall rule — allow Python if Windows Firewall prompts you."
+            Write-Warn "Skipped firewall rule - allow Python if Windows Firewall prompts you."
         }
     }
 }
