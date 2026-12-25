@@ -1127,6 +1127,26 @@ def _current_streak(dates_set, today_str):
     return streak
 
 
+def _longest_streak(dates_set):
+    """Longest consecutive-day run across all history. Ties favor the most recent run."""
+    if not dates_set:
+        return 0, None, None
+    days = sorted({datetime.date.fromisoformat(s) for s in dates_set})
+    best = cur = 1
+    best_start = best_end = cur_start = days[0]
+    for i in range(1, len(days)):
+        if (days[i] - days[i - 1]).days == 1:
+            cur += 1
+        else:
+            cur = 1
+            cur_start = days[i]
+        if cur >= best:
+            best = cur
+            best_start = cur_start
+            best_end = days[i]
+    return best, best_start.isoformat(), best_end.isoformat()
+
+
 def _build_coach_profile_text(person, goals):
     """The 'see the whole person' profile for the workout coach -- not just
     recent exercise, but weight/BMI trend, BP, sleep, medication adherence,
@@ -4100,6 +4120,8 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self.h_get_coach_photo(qs)
         elif path == "/api/badges":
             self.h_get_badges(qs)
+        elif path == "/api/records":
+            self.h_get_records(qs)
         elif path == "/api/meal-combos":
             self.h_get_meal_combos(qs)
         elif path == "/api/glucose":
@@ -7127,6 +7149,162 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
                 "badges": out,
                 "food_streak": food_streak,
                 "exercise_streak": exercise_streak,
+            }
+        )
+
+    def h_get_records(self, qs):
+        person = safe_name((qs.get("person") or [""])[0])
+        today = (qs.get("client_date") or [""])[0]
+        if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", today):
+            return self._error("invalid params")
+        conn = get_db()
+
+        # Weight records
+        w_rows = conn.execute(
+            "SELECT date, lb FROM weight_entries WHERE person=? ORDER BY date ASC",
+            (person,),
+        ).fetchall()
+        lowest_weight = None
+        total_lost = None
+        if w_rows:
+            low_row = w_rows[0]
+            peak_row = w_rows[0]
+            for r in w_rows[1:]:
+                if r["lb"] <= low_row["lb"]:
+                    low_row = r
+                if r["lb"] >= peak_row["lb"]:
+                    peak_row = r
+            latest_row = w_rows[-1]
+            lowest_weight = {
+                "lb": round(low_row["lb"], 1),
+                "date": low_row["date"],
+                "is_today": low_row["date"] == today,
+                "is_latest": latest_row["lb"] <= low_row["lb"],
+            }
+            if len(w_rows) >= 2 and peak_row["lb"] > low_row["lb"]:
+                cur_drop = max(0.0, round(peak_row["lb"] - latest_row["lb"], 1))
+                best_drop = round(peak_row["lb"] - low_row["lb"], 1)
+                total_lost = {
+                    "lb": cur_drop,
+                    "best_lb": best_drop,
+                    "peak_lb": round(peak_row["lb"], 1),
+                    "peak_date": peak_row["date"],
+                    "latest_lb": round(latest_row["lb"], 1),
+                    "is_new_today": low_row["date"] == today and latest_row["lb"] <= low_row["lb"],
+                }
+
+        # Food & workout streaks
+        food_dates = {
+            r["date"]
+            for r in conn.execute(
+                "SELECT DISTINCT date FROM diary_entries WHERE person=?", (person,)
+            ).fetchall()
+        }
+        ex_rows = conn.execute(
+            "SELECT date, duration_min, calories_burned FROM exercise_entries WHERE person=?",
+            (person,),
+        ).fetchall()
+        exercise_dates = {r["date"] for r in ex_rows}
+
+        food_cur = _current_streak(food_dates, today)
+        food_best, food_start, food_end = _longest_streak(food_dates)
+        ex_cur = _current_streak(exercise_dates, today)
+        ex_best, ex_start, ex_end = _longest_streak(exercise_dates)
+
+        # Best on-target calorie run (full logged days >= max(800, 35% of goal) and <= daily target)
+        goal_row = conn.execute(
+            "SELECT calories, eat_back_exercise FROM goals WHERE person=?", (person,)
+        ).fetchone()
+        cal_goal = (goal_row["calories"] if goal_row else 0) or 0
+        eat_back = bool(goal_row["eat_back_exercise"]) if goal_row else False
+        target_run = None
+        if cal_goal:
+            ex_kcal_by_day = {}
+            for r in ex_rows:
+                ex_kcal_by_day[r["date"]] = ex_kcal_by_day.get(r["date"], 0.0) + (
+                    r["calories_burned"] or 0.0
+                )
+            min_full_day = max(800.0, cal_goal * 0.35)
+            hit_dates = set()
+            today_over = False
+            for r in conn.execute(
+                "SELECT date, SUM(calories) AS total_cal FROM diary_entries WHERE person=? GROUP BY date",
+                (person,),
+            ).fetchall():
+                total_cal = r["total_cal"] or 0.0
+                day_limit = cal_goal + (ex_kcal_by_day.get(r["date"], 0.0) if eat_back else 0.0)
+                if r["date"] == today and total_cal > day_limit:
+                    today_over = True
+                if min_full_day <= total_cal <= day_limit:
+                    hit_dates.add(r["date"])
+            tr_cur = 0 if today_over else _current_streak(hit_dates, today)
+            tr_best, tr_start, tr_end = _longest_streak(hit_dates)
+            target_run = {
+                "best": tr_best,
+                "current": tr_cur,
+                "start": tr_start,
+                "end": tr_end,
+                "cal_goal": round(cal_goal),
+                "active_record": tr_cur > 0 and tr_cur >= tr_best,
+            }
+
+        # Biggest workout week (Mon-Sun)
+        today_d = datetime.date.fromisoformat(today)
+        this_wk_start = (today_d - datetime.timedelta(days=today_d.weekday())).isoformat()
+        weeks = {}
+        for r in ex_rows:
+            d = datetime.date.fromisoformat(r["date"])
+            wk = (d - datetime.timedelta(days=d.weekday())).isoformat()
+            w = weeks.setdefault(wk, {"days": set(), "mins": 0.0, "kcal": 0.0})
+            w["days"].add(r["date"])
+            w["mins"] += r["duration_min"] or 0.0
+            w["kcal"] += r["calories_burned"] or 0.0
+
+        best_week = None
+        if weeks:
+            best_wk_key, best_wk_val = max(
+                weeks.items(),
+                key=lambda kv: (round(kv[1]["mins"], 1), round(kv[1]["kcal"], 1), kv[0]),
+            )
+            this_wk = weeks.get(this_wk_start, {"days": set(), "mins": 0.0, "kcal": 0.0})
+            best_mins = round(best_wk_val["mins"])
+            this_mins = round(this_wk["mins"])
+            is_this_wk = best_wk_key == this_wk_start
+            best_week = {
+                "week_start": best_wk_key,
+                "mins": best_mins,
+                "kcal": round(best_wk_val["kcal"]),
+                "days": len(best_wk_val["days"]),
+                "this_week_mins": this_mins,
+                "this_week_kcal": round(this_wk["kcal"]),
+                "this_week_days": len(this_wk["days"]),
+                "is_this_week": is_this_wk,
+                "mins_to_beat": 0 if is_this_wk else max(1, best_mins - this_mins + 1),
+            }
+
+        conn.close()
+        self._json(
+            {
+                "food_streak": food_cur,
+                "exercise_streak": ex_cur,
+                "lowest_weight": lowest_weight,
+                "total_lost": total_lost,
+                "workout_streak": {
+                    "best": ex_best,
+                    "current": ex_cur,
+                    "start": ex_start,
+                    "end": ex_end,
+                    "active_record": ex_cur > 0 and ex_cur >= ex_best,
+                },
+                "food_streak_record": {
+                    "best": food_best,
+                    "current": food_cur,
+                    "start": food_start,
+                    "end": food_end,
+                    "active_record": food_cur > 0 and food_cur >= food_best,
+                },
+                "target_run": target_run,
+                "best_workout_week": best_week,
             }
         )
 

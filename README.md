@@ -134,8 +134,10 @@ own, not something to hide.
   between GTA VI (Vice), Midnight, Emerald, Sunset, Redline, and Daylight, with
   a streamlined top bar (`Home`, `Diary`, `Workout`, `Health`, `Trends`,
   `Coach`) and one-click in-app updates
-- **Desktop 16:9 widescreen layout** that still adapts cleanly to smaller
-  windows, plus consistency streaks and badges (deliberately *not* tied to
+- **Desktop 16:9 widescreen layout & Personal Records board** — adapts cleanly
+  to smaller windows, with a live **Personal Records** board at the top of Home
+  tracking lowest weight, total lost, best workout & food streaks, longest
+  on-target calorie run, and biggest workout week (deliberately *not* tied to
   food as a reward)
 
 ## The one rule that matters

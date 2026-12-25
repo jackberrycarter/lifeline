@@ -366,6 +366,25 @@
   .recap-tile .rl{font-size:0.74rem; color:var(--muted); text-transform:uppercase; letter-spacing:.02em; margin-top:2px}
   .recap-tile .rdelta{font-size:0.76rem; font-weight:600}
   .streak-note{margin-top:12px; color:var(--muted); font-size:0.85rem}
+  .pr-head{display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px}
+  .pr-streaks{display:flex; gap:18px; flex-wrap:wrap; align-items:center; font-size:0.95rem}
+  .pr-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px}
+  .pr-tile{
+    background:var(--panel2); border:1px solid var(--border); border-radius:12px;
+    padding:14px 16px; display:flex; flex-direction:column; gap:6px;
+    transition:border-color .15s ease;
+  }
+  .pr-tile.is-live{border-color:var(--accent2); box-shadow:0 0 0 1px var(--accent-soft-2)}
+  .pr-tile-top{display:flex; justify-content:space-between; align-items:center; gap:8px}
+  .pr-label{font-size:0.8rem; font-weight:700; text-transform:uppercase; letter-spacing:.03em; color:var(--muted)}
+  .pr-pill{
+    font-size:0.7rem; font-weight:800; text-transform:uppercase; letter-spacing:.04em;
+    padding:2px 8px; border-radius:999px; background:var(--accent-soft); color:var(--accent2);
+    border:1px solid var(--accent2); white-space:nowrap;
+  }
+  .pr-val{font-size:1.55rem; font-weight:800; line-height:1.15; color:var(--text)}
+  .pr-sub{font-size:0.86rem; color:var(--muted); line-height:1.35}
+  .pr-sub.hi{color:var(--accent2); font-weight:600}
   /* ---- coach ---- */
   .coach-head{display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:10px}
   .coach-title{font-size:1.15rem; font-weight:700}
@@ -741,6 +760,7 @@
   <!-- HOME VIEW -->
   <div id="view-home">
     <div class="card home-hero" id="homeHero"></div>
+    <div class="card" id="homeRecordsCard"></div>
     <div class="quick-grid" id="quickActions">
       <div class="quick-card" data-action="add-food"><div class="icon">🍽️</div><div class="label">Add meal</div></div>
       <div class="quick-card" data-action="log-weight"><div class="icon">⚖️</div><div class="label">Log weight</div></div>
@@ -760,7 +780,6 @@
       <div class="card" id="homeSynopsisCard"></div>
       <div class="card" id="homeWorkoutCard"></div>
     </div>
-    <div class="card" id="homeBadgesCard"></div>
   </div>
 
   <!-- COACH VIEW -->
@@ -1904,7 +1923,7 @@ async function renderHome(){
   }
   renderHealthSynopsis();
   renderWorkoutSuggestion();
-  renderBadges();
+  renderPersonalRecords();
 }
 
 // ---- health synopsis (LLM-written checkup on the last 7 days) ----
@@ -2119,35 +2138,165 @@ function renderWorkoutBody(res){
   });
 }
 
-// ---- streaks & badges (dopamine-hit consistency rewards, no food tie-in) ----
-async function renderBadges(){
+// ---- personal records board (real numbers to beat, no food tie-in) ----
+function _prShortDate(iso, todayIso){
+  if(!iso) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  const curY = Number(todayIso.slice(0, 4));
+  return dt.toLocaleDateString(undefined, y === curY
+    ? {month:'short', day:'numeric'}
+    : {month:'short', day:'numeric', year:'numeric'});
+}
+function _prDateRange(startIso, endIso, todayIso){
+  if(!startIso) return '';
+  if(!endIso || startIso === endIso) return _prShortDate(startIso, todayIso);
+  const [sy, sm] = startIso.split('-').map(Number);
+  const [ey, em, ed] = endIso.split('-').map(Number);
+  if(sy === ey && sm === em){
+    return `${_prShortDate(startIso, todayIso)}–${ed}`;
+  }
+  return `${_prShortDate(startIso, todayIso)}–${_prShortDate(endIso, todayIso)}`;
+}
+async function renderPersonalRecords(){
   if(!currentPerson) return;
-  const card = document.getElementById('homeBadgesCard');
+  const card = document.getElementById('homeRecordsCard');
   if(!card.dataset.built){
     card.innerHTML = `
-      <div class="section-label" style="margin-top:0">Streaks &amp; badges</div>
-      <div id="streakRow" class="row" style="gap:20px; margin:6px 0 14px"></div>
-      <div id="badgeGrid" style="display:flex; flex-wrap:wrap; gap:10px"></div>`;
+      <div class="pr-head">
+        <div class="section-label" style="margin:0">Personal records</div>
+        <div id="prStreakRow" class="pr-streaks"></div>
+      </div>
+      <div id="prGrid" class="pr-grid"></div>`;
     card.dataset.built = '1';
   }
+  const todayIso = localDateStr();
   let res;
   try {
-    res = await api(`/api/badges?person=${encodeURIComponent(currentPerson)}&client_date=${localDateStr()}`);
+    res = await api(`/api/records?person=${encodeURIComponent(currentPerson)}&client_date=${todayIso}`);
   } catch(err) {
-    return; // quiet failure -- badges are a nice-to-have, not worth an error banner on Home
+    return; // quiet failure -- PR board is a nice-to-have on Home
   }
-  document.getElementById('streakRow').innerHTML = `
-    <div><span style="font-size:1.4rem">🔥</span> <strong>${res.food_streak}</strong> <span class="sub">day food streak</span></div>
-    <div><span style="font-size:1.4rem">💪</span> <strong>${res.exercise_streak}</strong> <span class="sub">day workout streak</span></div>`;
-  document.getElementById('badgeGrid').innerHTML = res.badges.map(b => `
-    <div title="${b.desc}" style="flex:0 0 auto; min-width:120px; text-align:center; padding:10px 8px; border-radius:10px;
-      background:${b.earned ? 'var(--panel2)' : 'var(--panel)'}; border:1px solid ${b.earned ? 'var(--accent2)' : 'var(--border)'};
-      opacity:${b.earned ? '1' : '0.5'}">
-      <div style="font-size:1.3rem">${b.earned ? '🏆' : '🔒'}</div>
-      <div style="font-size:0.78rem; font-weight:700; margin-top:2px">${b.label}</div>
-      <div class="sub" style="font-size:0.68rem; margin-top:2px">${b.desc}</div>
+  const unit = (typeof wUnit !== 'undefined' && wUnit && wUnit.value === 'kg') ? 'kg' : 'lb';
+  const convW = lb => unit === 'kg' ? (lb / 2.20462).toFixed(1) : Number(lb).toFixed(1);
+  const daysWord = n => n === 1 ? 'day' : 'days';
+
+  document.getElementById('prStreakRow').innerHTML = `
+    <div><span>🔥</span> <strong>${res.food_streak}</strong> <span class="sub" style="margin:0">day food streak</span></div>
+    <div><span>💪</span> <strong>${res.exercise_streak}</strong> <span class="sub" style="margin:0">day workout streak</span></div>`;
+
+  const tiles = [];
+
+  const lw = res.lowest_weight;
+  if(lw){
+    tiles.push({
+      label: '⚖️ Lowest weight',
+      val: `${convW(lw.lb)} ${unit}`,
+      sub: lw.is_today ? `Set today (${_prShortDate(lw.date, todayIso)})` : `Hit ${_prShortDate(lw.date, todayIso)}`,
+      pill: lw.is_today ? 'New PR' : '',
+      live: lw.is_today,
+    });
+  } else {
+    tiles.push({label: '⚖️ Lowest weight', val: '—', sub: 'Log a weigh-in to set'});
+  }
+
+  const tl = res.total_lost;
+  if(tl){
+    const subParts = [`From ${convW(tl.peak_lb)} ${unit} peak`];
+    if(tl.best_lb > tl.lb) subParts.push(`best ${convW(tl.best_lb)} ${unit}`);
+    tiles.push({
+      label: '📉 Total lost',
+      val: `${convW(tl.lb)} ${unit}`,
+      sub: subParts.join(' · '),
+      pill: tl.is_new_today ? 'All-time low' : '',
+      live: tl.is_new_today,
+    });
+  } else {
+    tiles.push({label: '📉 Total lost', val: '—', sub: 'Tracks drop from peak weight'});
+  }
+
+  const ws = res.workout_streak || {best:0, current:0};
+  if(ws.best > 0){
+    const sub = ws.active_record
+      ? 'Active now · 1 more day beats it'
+      : `Current: ${ws.current} ${daysWord(ws.current)} · ${_prDateRange(ws.start, ws.end, todayIso)}`;
+    tiles.push({
+      label: '💪 Best workout streak',
+      val: `${ws.best} ${daysWord(ws.best)}`,
+      sub,
+      pill: ws.active_record ? 'Live PR' : '',
+      live: ws.active_record,
+    });
+  } else {
+    tiles.push({label: '💪 Best workout streak', val: '—', sub: 'Log a workout to start'});
+  }
+
+  const fs = res.food_streak_record || {best:0, current:0};
+  if(fs.best > 0){
+    const sub = fs.active_record
+      ? 'Active now · 1 more day beats it'
+      : `Current: ${fs.current} ${daysWord(fs.current)} · ${_prDateRange(fs.start, fs.end, todayIso)}`;
+    tiles.push({
+      label: '🔥 Best food streak',
+      val: `${fs.best} ${daysWord(fs.best)}`,
+      sub,
+      pill: fs.active_record ? 'Live PR' : '',
+      live: fs.active_record,
+    });
+  } else {
+    tiles.push({label: '🔥 Best food streak', val: '—', sub: 'Log meals to start'});
+  }
+
+  const tr = res.target_run;
+  if(tr && tr.best > 0){
+    const goalFmt = tr.cal_goal ? `Under ${tr.cal_goal.toLocaleString()} kcal` : 'On target';
+    const sub = tr.active_record
+      ? `Active now · ${goalFmt}`
+      : (tr.current > 0
+          ? `Current: ${tr.current}d · ${_prDateRange(tr.start, tr.end, todayIso)}`
+          : `${goalFmt} · ${_prDateRange(tr.start, tr.end, todayIso)}`);
+    tiles.push({
+      label: '🎯 Best on-target run',
+      val: `${tr.best} ${daysWord(tr.best)}`,
+      sub,
+      pill: tr.active_record ? 'Live PR' : '',
+      live: tr.active_record,
+    });
+  } else {
+    tiles.push({
+      label: '🎯 Best on-target run',
+      val: '—',
+      sub: tr ? `Full days under ${tr.cal_goal.toLocaleString()} kcal` : 'Set a calorie goal to track',
+    });
+  }
+
+  const bw = res.best_workout_week;
+  if(bw && bw.mins > 0){
+    const wkLabel = bw.is_this_week
+      ? `This week (${bw.kcal.toLocaleString()} kcal · ${bw.days} ${daysWord(bw.days)})`
+      : (bw.this_week_mins > 0
+          ? `This wk: ${bw.this_week_mins} min (${bw.mins_to_beat} to beat)`
+          : `${bw.kcal.toLocaleString()} kcal · ${bw.days} ${daysWord(bw.days)} · Wk of ${_prShortDate(bw.week_start, todayIso)}`);
+    tiles.push({
+      label: '🏋️ Biggest workout week',
+      val: `${bw.mins} min`,
+      sub: wkLabel,
+      pill: bw.is_this_week ? 'This week' : '',
+      live: bw.is_this_week,
+    });
+  } else {
+    tiles.push({label: '🏋️ Biggest workout week', val: '—', sub: 'Log workouts to set'});
+  }
+
+  document.getElementById('prGrid').innerHTML = tiles.map(t => `
+    <div class="pr-tile${t.live ? ' is-live' : ''}">
+      <div class="pr-tile-top">
+        <div class="pr-label">${t.label}</div>
+        ${t.pill ? `<span class="pr-pill">${t.pill}</span>` : ''}
+      </div>
+      <div class="pr-val">${t.val}</div>
+      <div class="pr-sub${t.live ? ' hi' : ''}">${t.sub}</div>
     </div>`).join('');
-  res.badges.filter(b => b.new).forEach(b => toast(`🎉 Achievement unlocked: ${b.label}!`));
 }
 
 // ================= TODAY / DIARY =================
