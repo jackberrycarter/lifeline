@@ -702,7 +702,7 @@
 
       <div class="wg-box wg-safety">
         <div class="wg-safety-main">EXHALE ON EVERY PUSH, STAND &amp; PRESS — NEVER HOLD YOUR BREATH</div>
-        <div class="wg-safety-sub">HYDRATE • PICK UP &amp; SET DOWN BELLS WITH A FLAT SPINE • STAND UP SLOWLY FROM THE MAT</div>
+        <div class="wg-safety-sub">HYDRATE • LIFT &amp; LOWER WEIGHTS WITH A FLAT SPINE • STAND UP SLOWLY FROM THE MAT</div>
       </div>
     `;
     document.getElementById('wgPrevBtn').addEventListener('click', () => wgWeekData && window.renderVisualGuide(wgWeekData.prev_week));
@@ -873,10 +873,16 @@
             </button>`).join('')}</div>`
         : '';
 
-      const imgHtml = `<img class="wg-art-img" src="/exercises/${wgEsc(c.icon || 'warmup')}.webp" alt="${wgEsc(c.title)}" loading="lazy">`;
-      const artContent = c.is_meditation
-        ? `<div class="wg-art-img-frame">${imgHtml}</div>${pacerHtml}`
-        : imgHtml;
+      const hasIcon = Boolean(c.icon);
+      const artHtml = hasIcon
+        ? (() => {
+            const imgHtml = `<img class="wg-art-img" src="/exercises/${wgEsc(c.icon)}.webp" alt="${wgEsc(c.title)}" loading="lazy">`;
+            const artContent = c.is_meditation
+              ? `<div class="wg-art-img-frame">${imgHtml}</div>${pacerHtml}`
+              : imgHtml;
+            return `<div class="wg-art ${c.is_meditation ? 'wg-art-meditation' : ''}">${artContent}</div>`;
+          })()
+        : `<div class="wg-art wg-art-textonly"><div class="wg-art-textonly-title">${wgEsc(c.title)}</div><div class="wg-art-textonly-sub">Custom exercise — follow the form cues and timer below</div></div>`;
 
       return `
         <article class="wg-card ${isDone ? 'is-done' : ''}">
@@ -888,7 +894,7 @@
               </div>
               ${actionBtns}
             </div>
-            <div class="wg-art ${c.is_meditation ? 'wg-art-meditation' : ''}">${artContent}</div>
+            ${artHtml}
             <ul class="wg-cues">${(c.cues || []).map(x => `<li>${wgEsc(x)}</li>`).join('')}</ul>
             ${chipsHtml}
             ${stoicHtml}

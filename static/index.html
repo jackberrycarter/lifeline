@@ -757,6 +757,19 @@
     <div class="subnav hidden" id="subnavBar" aria-label="Section views"></div>
   </nav>
 
+  <div id="workoutReminderBanner" class="card hidden" style="border-color:var(--accent); background:var(--accent-soft, rgba(94,176,255,0.12)); margin-bottom:14px">
+    <div class="row" style="justify-content:space-between; align-items:center; gap:10px">
+      <div>
+        <strong id="workoutReminderBannerTitle">⏰ Time for your workout!</strong>
+        <div class="sub" id="workoutReminderBannerSub" style="margin-top:2px"></div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap">
+        <button id="workoutReminderOpenGuideBtn">Open Visual Guide</button>
+        <button class="secondary" id="workoutReminderDismissBtn">Dismiss</button>
+      </div>
+    </div>
+  </div>
+
   <!-- HOME VIEW -->
   <div id="view-home">
     <div class="card home-hero" id="homeHero"></div>
@@ -790,21 +803,25 @@
           <div class="coach-title">Coach</div>
           <div class="coach-sub" id="coachSub"></div>
         </div>
-        <button class="secondary coach-small hidden" id="coachRedoBtn">Redo intake</button>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center">
+          <button class="secondary coach-small" id="coachModeBtn" title="Switch between Workout-Only Coach and Full Nutrition + Workout Coach">Workout-only mode</button>
+          <button class="secondary coach-small hidden" id="coachSkipIntakeBtn" title="Skip the intake questions and start chatting now">Skip intake</button>
+          <button class="secondary coach-small hidden" id="coachRedoBtn">Redo intake</button>
+        </div>
       </div>
       <div class="coach-progress hidden" id="coachProgress"><div id="coachProgressBar"></div></div>
       <div id="coachMessages" class="coach-messages"></div>
       <div id="coachStartWrap" class="hidden" style="text-align:center; padding:8px 0 4px">
         <button id="coachStartBtn">Start my intake</button>
-        <div class="coach-hint">About 10 minutes. Your coach gets to know you first, then sets your targets.</div>
+        <div class="coach-hint" id="coachStartHint">Your coach gets to know your goals first, then helps build your plan.</div>
       </div>
       <div class="coach-input-row" id="coachInputRow">
         <button class="secondary coach-cam" id="coachCamBtn" title="Snap a nutrition label">📷</button>
         <input type="file" id="coachCamInput" accept="image/*" class="hidden">
-        <textarea id="coachInput" rows="1" placeholder="Tell your coach anything, or what you ate…"></textarea>
+        <textarea id="coachInput" rows="1" placeholder="Tell your coach anything, or ask for a workout…"></textarea>
         <button id="coachSendBtn">Send</button>
       </div>
-      <div class="coach-hint">📷 Snap a nutrition label and your coach checks it against your targets. Runs on your own computer, so replies can take up to 30 seconds. Nothing is logged or changed until you tap a button.</div>
+      <div class="coach-hint" id="coachFooterHint">📷 Snap a nutrition label or ask for a workout plan. Runs on your own computer, so replies can take up to 30 seconds. Nothing is logged or scheduled until you tap a button.</div>
     </div>
   </div>
 
@@ -1091,6 +1108,36 @@
       <p class="sub" style="margin:8px 0 0">Only fills empty days — won't touch a day you've already
         planned or already logged. Looks at your age, weight/BMI trend, conditions, equipment, BP, sleep,
         and your last 4 weeks of workouts (Weight tab) to decide whether to hold or progress the load.</p>
+    </div>
+
+    <div class="card" id="workoutReminderCard">
+      <div class="row" style="justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap">
+        <div>
+          <strong>⏰ Daily Workout Reminder</strong>
+          <div class="sub" style="margin-top:2px">Nudges you when it's time to train if you haven't logged a workout yet today (works in-browser and as a Windows desktop toast).</div>
+        </div>
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap">
+          <label style="display:inline-flex; align-items:center; gap:6px; font-weight:700; cursor:pointer">
+            <input type="checkbox" id="remEnabled"> Enabled
+          </label>
+          <input type="time" id="remTime" value="18:00" style="width:120px">
+          <button type="button" class="secondary" id="remTestBtn">Test reminder</button>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap">
+        <div id="remDaysWrap" style="display:flex; gap:6px; flex-wrap:wrap">
+          <button type="button" class="secondary" data-rem-day="0" style="padding:5px 9px; font-size:0.84rem">Mon</button>
+          <button type="button" class="secondary" data-rem-day="1" style="padding:5px 9px; font-size:0.84rem">Tue</button>
+          <button type="button" class="secondary" data-rem-day="2" style="padding:5px 9px; font-size:0.84rem">Wed</button>
+          <button type="button" class="secondary" data-rem-day="3" style="padding:5px 9px; font-size:0.84rem">Thu</button>
+          <button type="button" class="secondary" data-rem-day="4" style="padding:5px 9px; font-size:0.84rem">Fri</button>
+          <button type="button" class="secondary" data-rem-day="5" style="padding:5px 9px; font-size:0.84rem">Sat</button>
+          <button type="button" class="secondary" data-rem-day="6" style="padding:5px 9px; font-size:0.84rem">Sun</button>
+        </div>
+        <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.88rem; color:var(--muted); cursor:pointer">
+          <input type="checkbox" id="remDesktop" checked> Desktop notification (even when browser is closed)
+        </label>
+      </div>
     </div>
 
     <div class="card" id="workoutCalCard"></div>
@@ -1553,7 +1600,19 @@ function toast(msg){
   t.textContent = msg; t.classList.add('show');
   setTimeout(()=>t.classList.remove('show'), 1800);
 }
-function api(path, opts){ return fetch(path, opts).then(r => r.ok ? (r.status===204?null:r.json()) : r.json().then(e=>{throw new Error(e.error||'request failed')})); }
+function api(path, opts){
+  return fetch(path, opts).catch(() => {
+    throw new Error('Could not reach Lifeline server (check that Lifeline is running, or that your local AI didn\'t time out).');
+  }).then(async r => {
+    if(r.ok) return r.status === 204 ? null : r.json();
+    let msg = `request failed (HTTP ${r.status})`;
+    try{
+      const e = await r.json();
+      if(e && e.error) msg = e.error;
+    }catch(_){}
+    throw new Error(msg);
+  });
+}
 function displayName(name){ return name ? name.charAt(0).toUpperCase() + name.slice(1) : name; }
 // Local calendar date as YYYY-MM-DD. Never use toISOString() for "today" —
 // it's UTC, so anyone west of Greenwich sees the date roll over hours early
@@ -1645,6 +1704,7 @@ let currentPersonPrefs = {};
 function isViewAllowedByPrefs(view){
   const tr = currentPersonPrefs && currentPersonPrefs.track;
   if(!tr) return true;
+  if(view === 'today' || view === 'week' || view === 'plan') return tr.food !== false;
   if(view === 'workout' || view === 'guide') return tr.workout !== false;
   if(view === 'sleep') return tr.sleep !== false;
   if(view === 'medical') return (tr.bp !== false || tr.glucose !== false || tr.meds !== false);
@@ -1653,11 +1713,19 @@ function isViewAllowedByPrefs(view){
 
 function applyPersonPrefs(prefs){
   currentPersonPrefs = prefs || {};
+  const showFood = isViewAllowedByPrefs('today');
+  const diaryTab = document.querySelector('.navtab[data-group="diary"]');
+  if(diaryTab) diaryTab.classList.toggle('hidden', !showFood);
+  const qaFood = document.querySelector('.quick-card[data-action="add-food"]');
+  if(qaFood) qaFood.classList.toggle('hidden', !showFood);
+
   const showWorkout = isViewAllowedByPrefs('workout');
   const workoutTab = document.querySelector('.navtab[data-group="workout"]');
   if(workoutTab) workoutTab.classList.toggle('hidden', !showWorkout);
   const qaGuide = document.querySelector('.quick-card[data-action="visual-guide"]');
   if(qaGuide) qaGuide.classList.toggle('hidden', !showWorkout);
+
+  syncReminderUI();
   if(typeof currentNavView !== 'undefined' && currentNavView){
     renderSubnav(VIEW_TO_GROUP[currentNavView] || null, currentNavView);
   }
@@ -5411,17 +5479,53 @@ async function renderCoach(){
 }
 
 function drawCoach(thinkingText){
-  const st = coachState || {status:'new', messages:[]};
+  const st = coachState || {status:'new', mode:'nutrition', messages:[]};
+  const isFit = st.mode === 'fitness';
   const sub = document.getElementById('coachSub');
   const prog = document.getElementById('coachProgress');
   const bar = document.getElementById('coachProgressBar');
+  const modeBtn = document.getElementById('coachModeBtn');
+  const skipBtn = document.getElementById('coachSkipIntakeBtn');
+  const camBtn = document.getElementById('coachCamBtn');
+  const inputEl = document.getElementById('coachInput');
+  const startHint = document.getElementById('coachStartHint');
+  const footHint = document.getElementById('coachFooterHint');
   const started = st.messages.length > 0;
+
+  if(modeBtn){
+    modeBtn.textContent = isFit ? 'Switch to Full Coach' : 'Workout-only mode';
+  }
+  if(skipBtn){
+    skipBtn.classList.toggle('hidden', st.status === 'active');
+  }
+  if(camBtn){
+    camBtn.classList.toggle('hidden', isFit);
+  }
+  if(inputEl){
+    inputEl.placeholder = isFit
+      ? 'Ask for a core workout, form tip, or tell me what you trained…'
+      : 'Tell your coach anything, what you ate, or ask for a workout…';
+  }
+  if(startHint){
+    startHint.textContent = isFit
+      ? 'Quick 2-minute workout chat (4 questions) — no calorie tracking.'
+      : 'Gets to know your goals first, or tap "Workout-only mode" / "Skip intake" above.';
+  }
+  if(footHint){
+    footHint.textContent = isFit
+      ? 'Ask for a workout routine and your coach will build a one-tap schedule card for your Visual Guide. Nothing is added until you tap confirm.'
+      : '📷 Snap a nutrition label or ask for a workout plan. Runs on your own computer, so replies can take up to 30 seconds. Nothing is logged or changed until you tap a button.';
+  }
+
   if(st.status === 'active'){
-    sub.textContent = 'Your nutrition coach' + (st.focus_areas && st.focus_areas.length ? ' · Working on: ' + st.focus_areas[0] : '');
+    sub.textContent = (isFit ? 'Your workout & core coach' : 'Your nutrition & fitness coach')
+      + (st.focus_areas && st.focus_areas.length ? ' · Working on: ' + st.focus_areas[0] : '');
     prog.classList.add('hidden');
   } else {
-    const done = (st.intake_done || []).length, total = st.intake_total || 11;
-    sub.textContent = started ? `Getting to know you · ${done} of ${total} topics covered` : 'Your nutrition coach';
+    const done = (st.intake_done || []).length, total = st.intake_total || (isFit ? 4 : 11);
+    sub.textContent = started
+      ? `Getting to know you · ${done} of ${total} topics covered`
+      : (isFit ? 'Your workout & core coach' : 'Your nutrition & fitness coach');
     prog.classList.toggle('hidden', !started);
     bar.style.width = Math.round(100 * done / total) + '%';
   }
@@ -5432,12 +5536,19 @@ function drawCoach(thinkingText){
   const host = document.getElementById('coachMessages');
   const parts = [];
   if(!started && !thinkingText){
-    parts.push('<div class="empty">Meet your coach. Before giving any advice, it runs an intake like a dietitian with a new client: your goals, health, a typical day of eating, drinks, snacking, schedule, activity and what you\'ve tried before. Then it works out your daily targets for you to approve.</div>');
+    parts.push(isFit
+      ? '<div class="empty">Meet your workout coach. Tap <b>Start my intake</b> for a quick 4-question check-in (your focus, gear, schedule, and any injuries) — or tap <b>Skip intake</b> above to ask for a core routine right away.</div>'
+      : '<div class="empty">Meet your coach. Tap <b>Start my intake</b> to set up nutrition + workout coaching — or tap <b>Workout-only mode</b> above if you just want workouts and core coaching with zero calorie tracking.</div>');
   }
   st.messages.forEach(m => {
-    if(m.kind === 'log_proposal' || m.kind === 'exercise_proposal' || m.kind === 'targets'){
+    if(m.kind === 'log_proposal' || m.kind === 'exercise_proposal' || m.kind === 'targets' || m.kind === 'workout_plan'){
       if(m.text) parts.push(`<div class="chat-msg assistant">${esc(m.text)}</div>`);
-      parts.push(m.kind === 'targets' ? coachTargetsCard(m) : m.kind === 'exercise_proposal' ? coachExerciseCard(m) : coachLogCard(m));
+      parts.push(
+        m.kind === 'targets' ? coachTargetsCard(m)
+        : m.kind === 'exercise_proposal' ? coachExerciseCard(m)
+        : m.kind === 'workout_plan' ? coachWorkoutPlanCard(m)
+        : coachLogCard(m)
+      );
       return;
     }
     if(!m.text || /^\(.*\)$/.test(m.text.trim()) && m.role === 'user') return; // internal nudges
@@ -5452,6 +5563,7 @@ function drawCoach(thinkingText){
   host.innerHTML = parts.join('');
   host.querySelectorAll('[data-coach-log]').forEach(el => wireCoachLogCard(el));
   host.querySelectorAll('[data-coach-ex]').forEach(el => wireCoachExerciseCard(el));
+  host.querySelectorAll('[data-coach-wplan]').forEach(el => wireCoachWorkoutPlanCard(el));
   host.querySelectorAll('[data-coach-apply]').forEach(b => b.addEventListener('click', () => coachApplyTargets(+b.dataset.coachApply)));
   host.querySelectorAll('[data-coach-dismiss]').forEach(b => b.addEventListener('click', () => coachDismiss(+b.dataset.coachDismiss)));
   host.scrollTop = host.scrollHeight;
@@ -5598,6 +5710,47 @@ function wireCoachExerciseCard(el){
   });
 }
 
+function coachWorkoutPlanCard(m){
+  const p = m.payload || {}, days = p.days || [];
+  const pending = p.status === 'pending';
+  if(!pending){
+    const label = p.status === 'applied' ? '✓ Added to your Workout Calendar & Visual Guide' : 'Dismissed';
+    return `<div class="coach-cardbox done"><div class="cb-title">${esc(p.title || 'Workout Plan')}</div><div class="coach-status">${label}${p.status === 'applied' ? ' · <a href="#" data-open-wg style="color:var(--accent); font-weight:700">Open Visual Guide →</a>' : ''}</div></div>`;
+  }
+  const rows = days.map((d, i) => {
+    const exList = (d.exercises || []).map(x => `${esc(x.activity)} (${x.duration_min}m)`).join(', ');
+    return `<div class="coach-item">
+      <input type="checkbox" data-di="${i}" checked>
+      <div><strong>${esc(d.date)}</strong><div class="meta">${exList}</div></div>
+    </div>`;
+  }).join('');
+  return `<div class="coach-cardbox" data-coach-wplan="${m.id}">
+    <div class="cb-title">📅 ${esc(p.title || 'Proposed Workout Plan')}</div>
+    ${rows}
+    <div class="coach-card-row" style="margin-top:8px">
+      <button data-do-wplan>Add to Workout Calendar</button>
+      <button class="secondary" data-coach-dismiss="${m.id}">Not now</button>
+    </div>
+  </div>`;
+}
+
+function wireCoachWorkoutPlanCard(el){
+  const id = +el.dataset.coachWplan;
+  el.querySelector('[data-do-wplan]')?.addEventListener('click', async (ev) => {
+    const include_days = [];
+    el.querySelectorAll('input[type=checkbox][data-di]').forEach(c => {
+      if(c.checked) include_days.push(+c.dataset.di);
+    });
+    if(!include_days.length){ toast('Select at least one day'); return; }
+    ev.target.disabled = true;
+    try{
+      await coachPost('/api/coach/apply-workout-plan', {message_id: id, include_days});
+      toast('Workout plan added!');
+      await renderCoach();
+    }catch(err){ toast(err.message); ev.target.disabled = false; }
+  });
+}
+
 function coachTargetsCard(m){
   const p = m.payload || {}, old = p.old || {};
   const row = (label, key, unit) => `<div>${label}</div><div class="old">${old[key] ? Math.round(old[key]) + unit : '—'}</div><div class="new">${Math.round(p[key])}${unit}</div>`;
@@ -5694,10 +5847,169 @@ document.getElementById('coachInput').addEventListener('input', e => {
   e.target.style.height = ''; e.target.style.height = Math.min(e.target.scrollHeight, 140) + 'px';
 });
 document.getElementById('coachRedoBtn').addEventListener('click', async () => {
-  if(!confirm('Start your intake over? Your coach keeps its notes and chat history, but asks all the intake questions again and works out new targets.')) return;
+  if(!confirm('Start your intake over? Your coach keeps its notes and chat history, but asks the intake questions again.')) return;
   try{ await coachPost('/api/coach/reset', {}); await renderCoach(); coachSend(''); }
   catch(err){ toast(err.message); }
 });
+document.getElementById('coachModeBtn')?.addEventListener('click', async () => {
+  if(!currentPerson || coachBusy) return;
+  const cur = (coachState && coachState.mode) || 'nutrition';
+  const next = cur === 'fitness' ? 'nutrition' : 'fitness';
+  try{
+    coachState = await coachPost('/api/coach/mode', {mode: next, client_date: localDateStr()});
+    drawCoach();
+    toast(next === 'fitness' ? 'Switched to Workout-Only Coach' : 'Switched to Full Nutrition + Workout Coach');
+  }catch(err){ toast(err.message); }
+});
+document.getElementById('coachSkipIntakeBtn')?.addEventListener('click', async () => {
+  if(!currentPerson || coachBusy) return;
+  const cur = (coachState && coachState.mode) || 'nutrition';
+  try{
+    coachState = await coachPost('/api/coach/mode', {mode: cur, skip_intake: true, client_date: localDateStr()});
+    drawCoach();
+    toast('Ready to chat — ask your coach anything!');
+  }catch(err){ toast(err.message); }
+});
+document.getElementById('coachMessages')?.addEventListener('click', e => {
+  if(e.target.closest('[data-open-wg]')){
+    e.preventDefault();
+    switchNav('guide');
+  }
+});
+
+// ================= DAILY WORKOUT REMINDERS =================
+let _remBannerDismissedDate = null;
+let _remBrowserNotifiedDate = null;
+
+function getReminderPrefs(){
+  const r = (currentPersonPrefs && currentPersonPrefs.reminder) || {};
+  return {
+    enabled: !!r.enabled,
+    time: r.time || '18:00',
+    days: Array.isArray(r.days) ? r.days : [0,1,2,3,4,5,6],
+    native_desktop: r.native_desktop !== false,
+  };
+}
+
+function syncReminderUI(){
+  const en = document.getElementById('remEnabled');
+  const tm = document.getElementById('remTime');
+  const dk = document.getElementById('remDesktop');
+  const wrap = document.getElementById('remDaysWrap');
+  if(!en || !tm || !dk || !wrap) return;
+  const r = getReminderPrefs();
+  en.checked = r.enabled;
+  tm.value = r.time;
+  dk.checked = r.native_desktop;
+  wrap.querySelectorAll('[data-rem-day]').forEach(btn => {
+    const d = +btn.dataset.remDay;
+    const on = r.days.includes(d);
+    btn.classList.toggle('secondary', !on);
+  });
+}
+
+async function saveReminderFromUI(){
+  if(!currentPerson) return;
+  const en = document.getElementById('remEnabled');
+  const tm = document.getElementById('remTime');
+  const dk = document.getElementById('remDesktop');
+  const wrap = document.getElementById('remDaysWrap');
+  if(!en || !tm || !dk || !wrap) return;
+  const days = [];
+  wrap.querySelectorAll('[data-rem-day]').forEach(btn => {
+    if(!btn.classList.contains('secondary')) days.push(+btn.dataset.remDay);
+  });
+  const nextPrefs = Object.assign({}, currentPersonPrefs, {
+    reminder: {
+      enabled: en.checked,
+      time: tm.value || '18:00',
+      days: days.length ? days : [0,1,2,3,4,5,6],
+      native_desktop: dk.checked,
+    }
+  });
+  currentPersonPrefs = nextPrefs;
+  if(en.checked && 'Notification' in window && Notification.permission === 'default'){
+    try{ await Notification.requestPermission(); }catch(_){}
+  }
+  try{
+    await api('/api/person-prefs', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({person: currentPerson, prefs: nextPrefs})
+    });
+    toast(en.checked ? `Workout reminder set for ${tm.value}` : 'Workout reminder turned off');
+  }catch(err){ toast(err.message); }
+}
+
+async function checkWorkoutReminderTick(){
+  if(!currentPerson) return;
+  const r = getReminderPrefs();
+  const banner = document.getElementById('workoutReminderBanner');
+  if(!r.enabled){
+    if(banner) banner.classList.add('hidden');
+    return;
+  }
+  const now = new Date();
+  const today = localDateStr(now);
+  const pyWd = (now.getDay() + 6) % 7; // 0=Mon..6=Sun
+  if(r.days.length && !r.days.includes(pyWd)) return;
+  const [hh, mm] = (r.time || '18:00').split(':').map(Number);
+  if(isNaN(hh) || isNaN(mm)) return;
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const tgtMin = hh * 60 + mm;
+  if(nowMin < tgtMin) return;
+  if(_remBannerDismissedDate === today) return;
+  try{
+    const ex = await api(`/api/exercise?person=${encodeURIComponent(currentPerson)}&date=${today}`);
+    if(Array.isArray(ex) && ex.length > 0){
+      if(banner) banner.classList.add('hidden');
+      return;
+    }
+    const sub = document.getElementById('workoutReminderBannerSub');
+    if(sub) sub.textContent = `Scheduled for ${r.time} — nothing logged yet today.`;
+    if(banner) banner.classList.remove('hidden');
+    if(_remBrowserNotifiedDate !== today && 'Notification' in window && Notification.permission === 'granted'){
+      _remBrowserNotifiedDate = today;
+      new Notification('Time for your Lifeline workout!', {body: `Scheduled for ${r.time} — tap to open your Visual Guide.`});
+    }
+  }catch(_){}
+}
+
+document.getElementById('remEnabled')?.addEventListener('change', saveReminderFromUI);
+document.getElementById('remTime')?.addEventListener('change', saveReminderFromUI);
+document.getElementById('remDesktop')?.addEventListener('change', saveReminderFromUI);
+document.getElementById('remDaysWrap')?.addEventListener('click', e => {
+  const btn = e.target.closest('[data-rem-day]');
+  if(!btn) return;
+  btn.classList.toggle('secondary');
+  saveReminderFromUI();
+});
+document.getElementById('remTestBtn')?.addEventListener('click', async () => {
+  if(!currentPerson) return;
+  if('Notification' in window && Notification.permission === 'default'){
+    try{ await Notification.requestPermission(); }catch(_){}
+  }
+  if('Notification' in window && Notification.permission === 'granted'){
+    new Notification('Lifeline Workout Reminder', {body: 'Reminders are working! Time to train.'});
+  }
+  try{
+    const res = await api('/api/reminder/test', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({person: currentPerson})
+    });
+    toast(res && res.detail ? res.detail : 'Test reminder sent!');
+  }catch(err){ toast(err.message); }
+});
+document.getElementById('workoutReminderOpenGuideBtn')?.addEventListener('click', () => {
+  document.getElementById('workoutReminderBanner')?.classList.add('hidden');
+  switchNav('guide');
+});
+document.getElementById('workoutReminderDismissBtn')?.addEventListener('click', () => {
+  _remBannerDismissedDate = localDateStr();
+  document.getElementById('workoutReminderBanner')?.classList.add('hidden');
+});
+setInterval(checkWorkoutReminderTick, 60000);
+setTimeout(checkWorkoutReminderTick, 4000);
 
 // ================= WEEK NUTRITION OVERVIEW =================
 let weekViewRefDate = localDateStr();
@@ -6107,7 +6419,9 @@ async function openLifelineWizard(opts){
     sodium: curGoals.sodium ? Math.round(curGoals.sodium) : 2300,
     equipment: curGoals.equipment || '',
     conditions: curGoals.conditions || '',
+    workoutFocus: curPrefs.workout_focus || '',
     track: {
+      food: curPrefs.track ? curPrefs.track.food !== false : true,
       workout: curPrefs.track ? curPrefs.track.workout !== false : true,
       sleep: curPrefs.track ? curPrefs.track.sleep !== false : true,
       bp: curPrefs.track ? curPrefs.track.bp !== false : false,
@@ -6166,6 +6480,7 @@ function llSyncWizardDOM(bd){
     if(g('lwSod') !== null) llWiz.sodium = parseInt(g('lwSod'), 10) || 0;
     if(g('lwEquip') !== null) llWiz.equipment = g('lwEquip');
     if(g('lwCond') !== null) llWiz.conditions = g('lwCond');
+    if(g('lwFocus') !== null) llWiz.workoutFocus = g('lwFocus');
   }else if(llWiz.step === 4){
     if(g('lwOllamaUrl') !== null) llWiz.ollamaUrl = g('lwOllamaUrl');
     if(g('lwOllamaModel') !== null) llWiz.ollamaModel = g('lwOllamaModel');
@@ -6249,7 +6564,9 @@ async function llFinishWizard(){
           goal_mode: d.goalMode,
           goal_weight_lb: goalWtLb > 0 ? goalWtLb : null,
           activity_level: d.activity,
+          workout_focus: (d.workoutFocus || '').trim(),
           track: d.track,
+          reminder: (currentPersonPrefs && currentPersonPrefs.reminder) || undefined,
         }
       })
     });
@@ -6277,16 +6594,21 @@ function llRenderWizard(){
 
   if(d.done){
     const aiOn = !!(d.integrations && d.integrations.aiConfigured);
+    const fitOnly = d.track && d.track.food === false;
     body = `
       <div class="wiz-done-box">
         <div class="wiz-done-icon">🎉</div>
         <h2 class="wiz-h2">You're all set, ${esc(displayName(d.donePerson))}!</h2>
         <p class="wiz-lead" style="max-width:540px">
-          Your profile, daily targets (${d.calories} kcal · ${d.protein}g protein · ${d.water_oz} oz water), and starting stats are saved.
-          ${aiOn ? 'Your AI Coach already has your basics on file so it won\'t re-ask them.' : 'Everything works 100% offline/locally — you can connect AI or Home Assistant anytime from the Setup Wizard button.'}
+          ${fitOnly
+            ? `Workout-only mode is ready${d.workoutFocus ? ' (' + esc(d.workoutFocus) + ')' : ''}. Food &amp; calorie tracking is hidden — head to your Visual Workout Guide or set up daily reminders.`
+            : `Your profile, daily targets (${d.calories} kcal · ${d.protein}g protein · ${d.water_oz} oz water), and starting stats are saved.`}
+          ${aiOn ? ' Your AI Coach already has your preferences on file.' : ' Everything works 100% locally — you can connect AI or reminders anytime.'}
         </p>
         <div class="wiz-done-acts">
-          <button type="button" id="lwGoToday">Log My First Meal →</button>
+          ${fitOnly
+            ? `<button type="button" id="lwGoGuide">Open Visual Workout Guide →</button>`
+            : `<button type="button" id="lwGoToday">Log My First Meal →</button>`}
           ${aiOn ? `<button type="button" id="lwGoCoach" class="secondary">💬 Meet Your AI Coach</button>` : ''}
           <button type="button" id="lwGoHome" class="secondary">Go to Home Dashboard</button>
           <button type="button" id="lwAddAnother" class="secondary">+ Add Another Person</button>
@@ -6344,17 +6666,19 @@ function llRenderWizard(){
           </div>`}
       ${bmiPrev ? `<div class="wiz-note">Calculated BMI: <b>${bmiPrev}</b> — we'll use your height, weight, and age in the next step to suggest daily calorie and macro targets.</div>` : ''}`;
   }else if(d.step === 2){
+    const fitOnly = d.goalMode === 'fitness' || d.track.food === false;
     body = `
       <div>
-        <h2 class="wiz-h2">Your Goal &amp; Daily Targets</h2>
-        <p class="wiz-lead">Pick your main goal and activity level — Lifeline calculates real starting targets automatically, and you can tweak any number below.</p>
+        <h2 class="wiz-h2">Your Goal &amp; Targets</h2>
+        <p class="wiz-lead">Pick your main goal — choose <b>Workouts Only</b> if you don't want calorie tracking and just want exercise coaching &amp; reminders.</p>
       </div>
       <div class="wiz-sec">
         <div class="wiz-sec-h">Main Goal</div>
-        <div class="wiz-grid3">
+        <div class="wiz-grid4">
           <button type="button" class="wiz-choice${d.goalMode==='lose'?' on':''}" data-lwgoal="lose"><b>Lose Weight</b><span>Steady ~1 lb/week deficit</span></button>
           <button type="button" class="wiz-choice${d.goalMode==='maintain'?' on':''}" data-lwgoal="maintain"><b>Maintain</b><span>Stay steady &amp; eat balanced</span></button>
           <button type="button" class="wiz-choice${d.goalMode==='gain'?' on':''}" data-lwgoal="gain"><b>Build / Gain</b><span>Gentle surplus for strength</span></button>
+          <button type="button" class="wiz-choice${d.goalMode==='fitness'?' on':''}" data-lwgoal="fitness"><b>Workouts Only</b><span>Skip calories — just training &amp; coach</span></button>
         </div>
       </div>
       <div class="wiz-sec">
@@ -6366,7 +6690,9 @@ function llRenderWizard(){
           <button type="button" class="wiz-choice${d.activity==='active'?' on':''}" data-lwact="active"><b>Very Active</b><span>Hard training or physical job</span></button>
         </div>
       </div>
-      <div class="wiz-sec">
+      ${fitOnly
+        ? `<div class="wiz-note ok"><b>Workout-Only Mode:</b> Calorie and food logging tabs will stay hidden, and your AI Coach will focus purely on workouts, form, and consistency.</div>`
+        : `<div class="wiz-sec">
         <div style="display:flex; align-items:center; justify-content:space-between; gap:8px">
           <span class="wiz-sec-h">Suggested Daily Targets (Editable)</span>
           <button type="button" id="lwRecalc" class="secondary" style="padding:5px 10px; font-size:0.82rem">Reset to Suggested</button>
@@ -6386,14 +6712,16 @@ function llRenderWizard(){
           <div class="field"><label for="lwWater">Water (oz/day)</label><input type="number" id="lwWater" value="${d.water_oz}"></div>
           <div class="field"><label for="lwSod">Sodium Limit (mg)</label><input type="number" id="lwSod" value="${d.sodium}"></div>
         </div>
-      </div>
-      <div class="wiz-grid2">
-        <div class="field"><label for="lwEquip">Home Gym Equipment (optional)</label><input type="text" id="lwEquip" value="${esc(d.equipment)}" placeholder="e.g. dumbbells, kettlebell, treadmill"></div>
-        <div class="field"><label for="lwCond">Health / Diet Notes (optional)</label><input type="text" id="lwCond" value="${esc(d.conditions)}" placeholder="e.g. low-carb, dairy-free, knee injury"></div>
+      </div>`}
+      <div class="wiz-grid3">
+        <div class="field"><label for="lwFocus">Workout Focus (optional)</label><input type="text" id="lwFocus" value="${esc(d.workoutFocus)}" placeholder="e.g. core workouts, strength, cardio"></div>
+        <div class="field"><label for="lwEquip">Home Gym Equipment (optional)</label><input type="text" id="lwEquip" value="${esc(d.equipment)}" placeholder="e.g. bodyweight/mat, dumbbells, pull-up bar"></div>
+        <div class="field"><label for="lwCond">Injuries / Health Notes (optional)</label><input type="text" id="lwCond" value="${esc(d.conditions)}" placeholder="e.g. lower back tightness, knee injury"></div>
       </div>`;
   }else if(d.step === 3){
     const toggles = [
-      {k:'workout', title:'Workouts & Visual Guide', desc:'Weekly workout calendar, exercise logging, and illustrated form cards with timers.'},
+      {k:'food', title:'Food & Calorie Tracking', desc:'Daily meal diary, barcode scanner, weekly food log, and meal planning. Uncheck for workout-only mode.'},
+      {k:'workout', title:'Workouts & Visual Guide', desc:'Weekly workout calendar, exercise logging, daily reminders, and illustrated form cards with timers.'},
       {k:'sleep', title:'Sleep Tracking', desc:'Log bedtime, wake time, and sleep quality trends.'},
       {k:'bp', title:'Blood Pressure', desc:'Track readings with automatic AHA blood pressure staging under Medical Info.'},
       {k:'glucose', title:'Blood Sugar & A1C', desc:'Log fasting/post-meal glucose and A1C under Medical Info (great for diabetes).'},
@@ -6402,7 +6730,7 @@ function llRenderWizard(){
     body = `
       <div>
         <h2 class="wiz-h2">What Do You Want to Track?</h2>
-        <p class="wiz-lead"><b>Food logging, Weekly food view, Meal planning, and Weight</b> are always ready. Turn on any extra tabs you want — you can change these anytime.</p>
+        <p class="wiz-lead">Turn on only the tabs you actually want to use — you can change these anytime in Setup.</p>
       </div>
       <div class="wiz-grid2">
         ${toggles.map(t => `<label class="wiz-toggle-card${d.track[t.k]?' on':''}">
@@ -6481,12 +6809,14 @@ function llRenderWizard(){
       ? (d.weightKg ? `${d.weightKg} kg` : 'Not set') + (d.goalWeightKg ? ` → Goal ${d.goalWeightKg} kg` : '')
       : (d.weightLb ? `${d.weightLb} lb` : 'Not set') + (d.goalWeightLb ? ` → Goal ${d.goalWeightLb} lb` : '');
     const hTxt = d.units === 'metric' ? `${d.heightCm || '—'} cm` : `${d.heightFt || 0}'${d.heightIn || 0}"`;
-    const extras = ['Food & Weight', 'Weekly View'];
-    if(d.track.workout) extras.push('Workouts');
+    const extras = [];
+    if(d.track.food !== false) extras.push('Food & Calories');
+    if(d.track.workout) extras.push('Workouts & Guide');
     if(d.track.sleep) extras.push('Sleep');
     if(d.track.bp) extras.push('Blood Pressure');
     if(d.track.glucose) extras.push('Blood Sugar');
     if(d.track.meds) extras.push('Medications');
+    if(!extras.length) extras.push('Weight & Basics');
     const ints = [];
     if(d.ollamaUrl.trim() || (d.integrations && d.integrations.ollamaUrl)) ints.push('Local Ollama AI');
     if(d.anthropicApiKey.trim() || (d.integrations && d.integrations.anthropicConfigured)) ints.push('Claude Coach');
@@ -6561,6 +6891,7 @@ function llRenderWizard(){
 
   // Done screen buttons
   if(d.done){
+    bd.querySelector('#lwGoGuide')?.addEventListener('click', () => { llCloseWizard(); switchNav('guide'); });
     bd.querySelector('#lwGoToday')?.addEventListener('click', () => { llCloseWizard(); switchNav('today'); });
     bd.querySelector('#lwGoCoach')?.addEventListener('click', () => { llCloseWizard(); switchNav('coach'); });
     bd.querySelector('#lwGoHome')?.addEventListener('click', () => { llCloseWizard(); switchNav('home'); });
@@ -6596,7 +6927,15 @@ function llRenderWizard(){
   // Step 2 handlers
   if(d.step === 2){
     bd.querySelectorAll('[data-lwgoal]').forEach(b => b.onclick = () => {
-      llSyncWizardDOM(bd); d.goalMode = b.dataset.lwgoal; d.targetsTouched = false;
+      llSyncWizardDOM(bd);
+      d.goalMode = b.dataset.lwgoal;
+      if(d.goalMode === 'fitness'){
+        d.track.food = false;
+        d.track.workout = true;
+      } else if(d.track.food === false){
+        d.track.food = true;
+      }
+      d.targetsTouched = false;
       Object.assign(d, llCalcTargets(d)); llRenderWizard();
     });
     bd.querySelectorAll('[data-lwact]').forEach(b => b.onclick = () => {

@@ -10,96 +10,167 @@ import datetime as dt
 import re
 
 
-# Default balanced 7-day home-workout split used as a
+# Default balanced 7-day bodyweight & core starter split used as a
 # fallback on future days that don't have planned or logged entries yet.
 STANDARD_SPLIT: dict[int, dict] = {
     0: {  # Monday
-        "theme": "Push, Legs & Triceps",
-        "short": "Push & Legs",
-        "equipment": "30 lb & 15 lb Kettlebells",
+        "theme": "Core & Upper Body",
+        "short": "Core & Push",
+        "equipment": "Exercise Mat (Bodyweight)",
         "items": [
-            {"time": "08:30", "activity": "Warm-up stretch", "duration_min": 5},
-            {"time": "08:35", "activity": "Pushups (3x12)", "duration_min": 4},
-            {"time": "08:39", "activity": "Kettlebell goblet squats 30 lb (3x12)", "duration_min": 5},
-            {"time": "08:44", "activity": "Kettlebell overhead press 30 lb (3x8/arm)", "duration_min": 5},
-            {"time": "08:49", "activity": "Kettlebell overhead tricep extension 15 lb (3x12)", "duration_min": 4},
-            {"time": "08:53", "activity": "Situps (3x15)", "duration_min": 4},
-            {"time": "08:57", "activity": "Cooldown stretch", "duration_min": 5},
-            {"time": "09:02", "activity": "Zen/Stoic Meditation (breath counting + Stoic intention)", "duration_min": 5},
+            {"time": "09:00", "activity": "Warm-up stretch", "duration_min": 5},
+            {"time": "09:05", "activity": "Pushups (3x12)", "duration_min": 4},
+            {"time": "09:09", "activity": "Bird dogs (3x8/side)", "duration_min": 4},
+            {"time": "09:13", "activity": "Forearm plank (3x45s)", "duration_min": 4},
+            {"time": "09:17", "activity": "Bicycle crunches (3x15)", "duration_min": 4},
+            {"time": "09:21", "activity": "Cooldown stretch", "duration_min": 5},
         ],
     },
     1: {  # Tuesday
-        "theme": "Recovery Yoga & Mindfulness",
+        "theme": "Mobility & Active Recovery",
         "short": "9-Pose Yoga",
         "equipment": "Yoga Mat",
         "items": [
-            {"time": "08:30", "activity": "Strength & Mobility Yoga (9-pose poster)", "duration_min": 18},
-            {"time": "08:48", "activity": "Zen/Stoic Meditation (breath counting + Stoic intention)", "duration_min": 5},
+            {"time": "09:00", "activity": "Strength & Mobility Yoga (9-pose poster)", "duration_min": 18},
         ],
     },
     2: {  # Wednesday
-        "theme": "Pull, Hinge & Biceps",
-        "short": "Pull & Swings",
-        "equipment": "30 lb & 15 lb Kettlebells",
+        "theme": "Core Stability & Legs",
+        "short": "Core & Legs",
+        "equipment": "Exercise Mat (Bodyweight)",
         "items": [
-            {"time": "08:30", "activity": "Warm-up stretch", "duration_min": 5},
-            {"time": "08:35", "activity": "Kettlebell single-arm rows 30 lb (3x12/arm)", "duration_min": 5},
-            {"time": "08:40", "activity": "Kettlebell swings 30 lb (4x15)", "duration_min": 5},
-            {"time": "08:45", "activity": "Kettlebell bicep curls 15 lb (3x12/arm)", "duration_min": 4},
-            {"time": "08:49", "activity": "Kettlebell halos 15 lb (3x8 each way)", "duration_min": 4},
-            {"time": "08:53", "activity": "Plank (3x45s)", "duration_min": 4},
-            {"time": "08:57", "activity": "Cooldown stretch", "duration_min": 5},
-            {"time": "09:02", "activity": "Zen/Stoic Meditation (breath counting + Stoic intention)", "duration_min": 5},
+            {"time": "09:00", "activity": "Warm-up stretch", "duration_min": 5},
+            {"time": "09:05", "activity": "Bodyweight squats (3x15)", "duration_min": 4},
+            {"time": "09:09", "activity": "Dead bugs (3x10/side)", "duration_min": 4},
+            {"time": "09:13", "activity": "Side plank (3x30s/side)", "duration_min": 4},
+            {"time": "09:17", "activity": "Glute bridges (3x15)", "duration_min": 4},
+            {"time": "09:21", "activity": "Cooldown stretch", "duration_min": 5},
         ],
     },
     3: {  # Thursday
-        "theme": "PSVR2 Cardio, Core & Mindfulness",
-        "short": "PSVR2 + Core",
-        "equipment": "PSVR2, 15 lb Kettlebell & Mat",
+        "theme": "Cardio & Dynamic Core",
+        "short": "Cardio & Core",
+        "equipment": "Exercise Mat (Bodyweight)",
         "items": [
-            {"time": "08:30", "activity": "Warm-up stretch", "duration_min": 5},
-            {"time": "08:35", "activity": "PSVR2 Cardio (Pistol Whip, Beat Saber, Synth Riders Force Mode, or OhShape)", "duration_min": 25},
-            {"time": "09:00", "activity": "Kettlebell halos 15 lb (3x8 each way)", "duration_min": 4},
-            {"time": "09:04", "activity": "Plank (3x45s)", "duration_min": 4},
-            {"time": "09:08", "activity": "Cooldown stretch", "duration_min": 5},
-            {"time": "09:13", "activity": "Zen/Stoic Meditation (breath counting + Stoic intention)", "duration_min": 5},
+            {"time": "09:00", "activity": "Warm-up stretch", "duration_min": 5},
+            {"time": "09:05", "activity": "Mountain climbers (3x30s)", "duration_min": 4},
+            {"time": "09:09", "activity": "Russian twists (3x20)", "duration_min": 4},
+            {"time": "09:13", "activity": "Leg raises (3x12)", "duration_min": 4},
+            {"time": "09:17", "activity": "Superman holds (3x12)", "duration_min": 4},
+            {"time": "09:21", "activity": "Cooldown stretch", "duration_min": 5},
         ],
     },
     4: {  # Friday
-        "theme": "Recovery Yoga & Mindfulness",
-        "short": "9-Pose Yoga",
+        "theme": "Full-Body Stretching",
+        "short": "Stretching",
         "equipment": "Yoga Mat",
         "items": [
-            {"time": "08:30", "activity": "Strength & Mobility Yoga (9-pose poster)", "duration_min": 18},
-            {"time": "08:48", "activity": "Zen/Stoic Meditation (breath counting + Stoic intention)", "duration_min": 5},
+            {"time": "09:00", "activity": "Full-Body Stretching (12-stretch poster)", "duration_min": 12},
         ],
     },
     5: {  # Saturday
-        "theme": "Push, Legs & Triceps",
-        "short": "Push & Legs",
-        "equipment": "30 lb & 15 lb Kettlebells",
+        "theme": "Full-Body Strength & Core",
+        "short": "Strength & Core",
+        "equipment": "Exercise Mat (Bodyweight)",
         "items": [
-            {"time": "08:30", "activity": "Warm-up stretch", "duration_min": 5},
-            {"time": "08:35", "activity": "Pushups (3x12)", "duration_min": 4},
-            {"time": "08:39", "activity": "Kettlebell goblet squats 30 lb (3x12)", "duration_min": 5},
-            {"time": "08:44", "activity": "Kettlebell overhead press 30 lb (3x8/arm)", "duration_min": 5},
-            {"time": "08:49", "activity": "Kettlebell overhead tricep extension 15 lb (3x12)", "duration_min": 4},
-            {"time": "08:53", "activity": "Situps (3x15)", "duration_min": 4},
-            {"time": "08:57", "activity": "Cooldown stretch", "duration_min": 5},
-            {"time": "09:02", "activity": "Zen/Stoic Meditation (breath counting + Stoic intention)", "duration_min": 5},
+            {"time": "09:00", "activity": "Warm-up stretch", "duration_min": 5},
+            {"time": "09:05", "activity": "Lunges (3x10/leg)", "duration_min": 5},
+            {"time": "09:10", "activity": "Pushups (3x12)", "duration_min": 4},
+            {"time": "09:14", "activity": "Forearm plank (3x45s)", "duration_min": 4},
+            {"time": "09:18", "activity": "Situps (3x15)", "duration_min": 4},
+            {"time": "09:22", "activity": "Cooldown stretch", "duration_min": 5},
         ],
     },
     6: {  # Sunday
-        "theme": "Treadmill Cardio & Core",
-        "short": "Treadmill + Core",
-        "equipment": "Flat Treadmill, 30 lb Kettlebell & Mat",
+        "theme": "Recovery Yoga & Mobility",
+        "short": "9-Pose Yoga",
+        "equipment": "Yoga Mat",
         "items": [
-            {"time": "08:30", "activity": "Warm-up stretch", "duration_min": 5},
-            {"time": "08:35", "activity": "Treadmill brisk walk (flat, steady or fast intervals)", "duration_min": 20},
-            {"time": "08:55", "activity": "Kettlebell suitcase carry 30 lb (3x40s/side)", "duration_min": 4},
-            {"time": "08:59", "activity": "Situps (3x15)", "duration_min": 4},
-            {"time": "09:03", "activity": "Cooldown stretch", "duration_min": 5},
-            {"time": "09:08", "activity": "Zen/Stoic Meditation (breath counting + Stoic intention)", "duration_min": 5},
+            {"time": "09:00", "activity": "Strength & Mobility Yoga (9-pose poster)", "duration_min": 18},
+        ],
+    },
+}
+
+CORE_SPLIT: dict[int, dict] = {
+    0: {  # Monday
+        "theme": "Deep Core & Anti-Rotation",
+        "short": "Deep Core",
+        "equipment": "Exercise Mat",
+        "items": [
+            {"time": "09:00", "activity": "Warm-up stretch", "duration_min": 4},
+            {"time": "09:04", "activity": "Bird dogs (3x8/side)", "duration_min": 4},
+            {"time": "09:08", "activity": "Dead bugs (3x10/side)", "duration_min": 4},
+            {"time": "09:12", "activity": "Forearm plank (3x45s)", "duration_min": 4},
+            {"time": "09:16", "activity": "Glute bridges (3x15)", "duration_min": 4},
+            {"time": "09:20", "activity": "Cooldown stretch", "duration_min": 4},
+        ],
+    },
+    1: {  # Tuesday
+        "theme": "Obliques & Rotational Core",
+        "short": "Obliques",
+        "equipment": "Exercise Mat",
+        "items": [
+            {"time": "09:00", "activity": "Warm-up stretch", "duration_min": 4},
+            {"time": "09:04", "activity": "Side plank (3x30s/side)", "duration_min": 4},
+            {"time": "09:08", "activity": "Bicycle crunches (3x16)", "duration_min": 4},
+            {"time": "09:12", "activity": "Russian twists (3x20)", "duration_min": 4},
+            {"time": "09:16", "activity": "Superman holds (3x12)", "duration_min": 4},
+            {"time": "09:20", "activity": "Cooldown stretch", "duration_min": 4},
+        ],
+    },
+    2: {  # Wednesday
+        "theme": "Mobility & Spine Recovery",
+        "short": "Stretching",
+        "equipment": "Yoga Mat",
+        "items": [
+            {"time": "09:00", "activity": "Full-Body Stretching (12-stretch poster)", "duration_min": 12},
+        ],
+    },
+    3: {  # Thursday
+        "theme": "Lower Abs & Dynamic Core",
+        "short": "Lower Abs",
+        "equipment": "Exercise Mat",
+        "items": [
+            {"time": "09:00", "activity": "Warm-up stretch", "duration_min": 4},
+            {"time": "09:04", "activity": "Leg raises (3x12)", "duration_min": 4},
+            {"time": "09:08", "activity": "Mountain climbers (3x30s)", "duration_min": 4},
+            {"time": "09:12", "activity": "Bird dogs (3x10/side)", "duration_min": 4},
+            {"time": "09:16", "activity": "Forearm plank (3x45s)", "duration_min": 4},
+            {"time": "09:20", "activity": "Cooldown stretch", "duration_min": 4},
+        ],
+    },
+    4: {  # Friday
+        "theme": "Core Endurance Circuit",
+        "short": "Core Circuit",
+        "equipment": "Exercise Mat",
+        "items": [
+            {"time": "09:00", "activity": "Warm-up stretch", "duration_min": 4},
+            {"time": "09:04", "activity": "Dead bugs (3x10/side)", "duration_min": 4},
+            {"time": "09:08", "activity": "Side plank (3x30s/side)", "duration_min": 4},
+            {"time": "09:12", "activity": "Situps (3x15)", "duration_min": 4},
+            {"time": "09:16", "activity": "Superman holds (3x12)", "duration_min": 4},
+            {"time": "09:20", "activity": "Cooldown stretch", "duration_min": 4},
+        ],
+    },
+    5: {  # Saturday
+        "theme": "Core & Full-Body Conditioning",
+        "short": "Core + Strength",
+        "equipment": "Exercise Mat",
+        "items": [
+            {"time": "09:00", "activity": "Warm-up stretch", "duration_min": 4},
+            {"time": "09:04", "activity": "Pushups (3x12)", "duration_min": 4},
+            {"time": "09:08", "activity": "Bodyweight squats (3x15)", "duration_min": 4},
+            {"time": "09:12", "activity": "Bicycle crunches (3x16)", "duration_min": 4},
+            {"time": "09:16", "activity": "Forearm plank (3x45s)", "duration_min": 4},
+            {"time": "09:20", "activity": "Cooldown stretch", "duration_min": 4},
+        ],
+    },
+    6: {  # Sunday
+        "theme": "Recovery Yoga & Mobility",
+        "short": "9-Pose Yoga",
+        "equipment": "Yoga Mat",
+        "items": [
+            {"time": "09:00", "activity": "Strength & Mobility Yoga (9-pose poster)", "duration_min": 18},
         ],
     },
 }
@@ -285,11 +356,50 @@ def _extract_sets_count(text: str, default: int = 3) -> int:
     return default
 
 
+def _extract_reps_or_hold(text: str) -> tuple[int | None, int | None, bool, str]:
+    """Parse patterns like '2x5/side', '3x45s', '4x12/arm', '3x15'.
+    Returns (sets, count, is_seconds, suffix)."""
+    m = re.search(
+        r"(\d+)\s*[x×]\s*(\d+)\s*(s|sec|secs|seconds)?\s*(/\s*(?:side|arm|leg|each))?",
+        text,
+        re.IGNORECASE,
+    )
+    if not m:
+        return None, None, False, ""
+    sets = int(m.group(1))
+    val = int(m.group(2))
+    is_sec = bool(m.group(3))
+    suf = (m.group(4) or "").replace(" ", "").upper()
+    if not (1 <= sets <= 10):
+        sets = 3
+    return sets, val, is_sec, suf
+
+
+def _extract_weight_label(text: str) -> str:
+    m = re.search(r"\b(\d+(?:\.\d+)?)\s*(lb|lbs|kg)\b", text, re.IGNORECASE)
+    if m:
+        unit = "kg" if m.group(2).lower() == "kg" else "lb"
+        return f"{m.group(1)} {unit}"
+    return ""
+
+
 def _extract_hold_seconds(text: str) -> int | None:
-    m = re.search(r"[x×]\s*(\d+)\s*s\b", text, re.IGNORECASE)
+    m = re.search(r"[x×]\s*(\d+)\s*s(?:ec)?\b", text, re.IGNORECASE)
     if m:
         return int(m.group(1))
     return None
+
+
+def _fmt_rep_badge(raw: str, default_sets: int, default_reps: int, default_suf: str = "", rest: str = "60s REST") -> tuple[int, str]:
+    sets, val, is_sec, suf = _extract_reps_or_hold(raw)
+    n_sets = sets or default_sets
+    n_val = val or default_reps
+    use_suf = suf or default_suf
+    if is_sec:
+        lbl = f"{n_sets} × {n_val} SEC{(' ' + use_suf) if use_suf else ''}"
+    else:
+        lbl = f"{n_sets} × {n_val} REPS{(' ' + use_suf) if use_suf else ''}"
+    return n_sets, f"{lbl} • {rest}" if rest else lbl
 
 
 def _attach_meta(card: dict, row: dict, *, group_action: bool = False) -> dict:
@@ -332,17 +442,185 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
         }
         return cards, grp
 
-    if "warm-up" in low or "warm up" in low or low == "stretching":
+    if "warm-up" in low or "warm up" in low or "warmup" in low:
         card = {
-            "title": "Warm-Up Stretch" if "warm" in low else "Stretching",
+            "title": "Warm-Up Stretch",
             "badge": f"{dur} MIN • MOBILITY",
             "badge_tone": "calm",
             "icon": "warmup",
             "cues": [
                 "Arm circles (forward & back), shoulder rolls, gentle neck tilts",
-                "Easy torso twists & bodyweight hip loosener before main work",
+                "Easy torso twists & bodyweight squats to wake up hips and shoulders",
             ],
             "timers": [{"label": f"{dur}:00 Warm-Up", "sec": max(30, dur * 60), "sub": "Easy pace — wake up shoulders, chest & hips"}],
+        }
+    elif low == "stretching" or ("stretch" in low and "cooldown" not in low and "cool-down" not in low and "cool down" not in low):
+        card = {
+            "title": raw if raw.lower() != "stretching" else "Stretching",
+            "badge": f"{dur} MIN • FLEXIBILITY",
+            "badge_tone": "calm",
+            "icon": "stretch_standing",
+            "cues": [
+                "Hold each stretch 25–30 seconds per side — gentle tension, never bounce",
+                "Slow exhales into every hold: neck, shoulders, chest, hips, and hamstrings",
+            ],
+            "timers": [
+                {"label": "30s / Side", "sec": 30, "sub": "Hold steady — relax into the stretch", "primary": True},
+                {"label": f"{dur}:00 Stretch", "sec": max(30, dur * 60), "sub": "Full stretching block"},
+            ],
+        }
+    elif "bird dog" in low or "birddog" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 8, "/SIDE", "45s REST")
+        card = {
+            "title": "Bird Dogs",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "bird_dog",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Hands under shoulders, knees under hips — brace abs and keep back flat",
+                "Extend opposite arm & leg slowly without rotating hips; pause 2s and switch",
+            ],
+            "timers": [{"label": "45s Rest", "sec": 45, "sub": "Reset spine and breathe steady"}],
+        }
+    elif "dead bug" in low or "deadbug" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 10, "/SIDE", "45s REST")
+        card = {
+            "title": "Dead Bugs",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "dead_bug",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Press lower back firmly into the mat — zero gap under your spine",
+                "Lower opposite arm & leg slowly on an exhale, return with control",
+            ],
+            "timers": [{"label": "45s Rest", "sec": 45, "sub": "Relax hip flexors and breathe deep"}],
+        }
+    elif "side plank" in low:
+        n_sets = _extract_sets_count(raw, 3)
+        hold_s = _extract_hold_seconds(raw) or 30
+        card = {
+            "title": "Side Plank",
+            "badge": f"{n_sets} × {hold_s} SEC / SIDE • 45s REST",
+            "badge_tone": "work",
+            "icon": "side_plank",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Elbow directly under shoulder, lift hips into a straight line head to heels",
+                "Squeeze obliques and glutes — stack or stagger feet and breathe steady",
+            ],
+            "timers": [
+                {"label": f"{hold_s}s / Side", "sec": hold_s, "sub": "Hips high — straight body line", "primary": True},
+                {"label": "45s Rest", "sec": 45, "sub": "Switch sides fresh"},
+            ],
+        }
+    elif "bicycle" in low or "crunch" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 15, "", "45s REST")
+        card = {
+            "title": "Bicycle Crunches" if "bicycle" in low else "Ab Crunches",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "bicycle_crunch",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Fingertips light behind ears — never pull on your neck",
+                "Rotate shoulder toward opposite knee smoothly and keep lower back anchored",
+            ],
+            "timers": [{"label": "45s Rest", "sec": 45, "sub": "Relax abs and breathe deep"}],
+        }
+    elif "russian twist" in low or "torso twist" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 20, "", "45s REST")
+        card = {
+            "title": "Russian Twists",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "russian_twist",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Lean torso back ~45° with a tall spine (heels down or hovered)",
+                "Rotate ribcage cleanly side to side — follow hands with your eyes",
+            ],
+            "timers": [{"label": "45s Rest", "sec": 45, "sub": "Sit tall and shake out core"}],
+        }
+    elif "leg raise" in low or "leg lift" in low or "flutter kick" in low or "hollow" in low or "v-up" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 12, "", "45s REST")
+        title = "Hollow Hold" if "hollow" in low else ("Flutter Kicks" if "flutter" in low else "Lying Leg Raises")
+        hold_s = _extract_hold_seconds(raw)
+        timers = [{"label": "45s Rest", "sec": 45, "sub": "Relax lower abs and breathe"}]
+        if hold_s:
+            timers.insert(0, {"label": f"{hold_s}s Hold", "sec": hold_s, "sub": "Press lower back into mat", "primary": True})
+        card = {
+            "title": title,
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "leg_raise",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Keep lower back pressed flat into the mat — bend knees slightly if it arches",
+                "Lower legs slowly under control on an inhale, exhale as you lift",
+            ],
+            "timers": timers,
+        }
+    elif "mountain climber" in low:
+        n_sets = _extract_sets_count(raw, 3)
+        hold_s = _extract_hold_seconds(raw) or 30
+        card = {
+            "title": "Mountain Climbers",
+            "badge": f"{n_sets} × {hold_s} SEC • 45s REST",
+            "badge_tone": "work",
+            "icon": "mountain_climber",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Hands stacked under shoulders in a firm high plank, hips level",
+                "Drive knees toward chest briskly without bouncing your hips up",
+            ],
+            "timers": [
+                {"label": f"{hold_s}s Work", "sec": hold_s, "sub": "Steady rhythm — brace your core", "primary": True},
+                {"label": "45s Rest", "sec": 45, "sub": "Catch your breath"},
+            ],
+        }
+    elif "superman" in low or "back extension" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 12, "", "45s REST")
+        card = {
+            "title": "Superman Holds",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "superman",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Lie face down, eyes on the mat so your neck stays neutral",
+                "Lift arms and legs smoothly a few inches, squeeze glutes & lower back, lower slow",
+            ],
+            "timers": [{"label": "45s Rest", "sec": 45, "sub": "Relax lower back into the mat"}],
+        }
+    elif "bridge" in low or "hip thrust" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 15, "", "45s REST")
+        card = {
+            "title": "Glute Bridges",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "yoga_bridge",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Lie on back with heels near glutes, drive through heels and squeeze glutes at top",
+                "Brace abs so ribs stay down (don't hyperextend lower back) — exhale on lift",
+            ],
+            "timers": [{"label": "45s Rest", "sec": 45, "sub": "Relax hips and breathe steady"}],
+        }
+    elif "lunge" in low or "split squat" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 10, "/LEG", "60s REST")
+        card = {
+            "title": "Split Squats" if "split" in low else "Lunges",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "lunges",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Torso tall, front knee stacked over ankle, lower back knee with control",
+                "Drive through front heel on an exhale to stand strong",
+            ],
+            "timers": [{"label": "60s Rest", "sec": 60, "sub": "Shake out legs and breathe steady"}],
         }
     elif "psvr2" in low or "vr cardio" in low or "beat saber" in low or "pistol whip" in low:
         card = {
@@ -360,32 +638,33 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
                 {"label": "30:00 VR", "sec": 1800, "sub": "Extended 30-min VR cardio session"},
             ],
         }
-    elif "treadmill" in low:
+    elif "treadmill" in low or "brisk walk" in low or "walking" in low or low == "walk":
         card = {
-            "title": "Treadmill Brisk Walk (Flat)",
-            "badge": f"{dur} MIN • NO INCLINE",
+            "title": "Treadmill Brisk Walk" if "treadmill" in low else "Brisk Walk",
+            "badge": f"{dur} MIN • CARDIO",
             "badge_tone": "work",
             "icon": "treadmill",
             "cues": [
-                "Flat deck (no incline) — steady brisk pace or 2 min fast / 1 min easy intervals",
-                "Tall posture, swing arms naturally, keep water within reach",
+                "Tall posture, swing arms naturally, steady brisk pace or 2m fast / 1m easy",
+                "Keep breathing smooth and water within reach",
             ],
             "timers": [
-                {"label": f"{dur}:00 Walk", "sec": max(60, dur * 60), "sub": "Flat treadmill — steady brisk pace", "primary": True},
+                {"label": f"{dur}:00 Walk", "sec": max(60, dur * 60), "sub": "Steady brisk pace", "primary": True},
                 {"label": "2m Fast", "sec": 120, "sub": "Fast-walk interval — swing arms, breathe steady"},
                 {"label": "1m Easy", "sec": 60, "sub": "Recovery pace — catch your breath"},
             ],
         }
     elif "halo" in low:
         n_sets = _extract_sets_count(raw, 3)
+        w_lbl = _extract_weight_label(raw)
         card = {
-            "title": "Kettlebell Halos (15 lb)",
+            "title": f"Kettlebell Halos ({w_lbl})" if w_lbl else "Kettlebell Halos",
             "badge": f"{n_sets} × 8 EACH WAY • 60s REST",
             "badge_tone": "work",
             "icon": "kb_halo",
             "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
             "cues": [
-                "Hold 15 lb bell upside-down by the horns at upper chest",
+                "Hold bell upside-down by the horns at upper chest",
                 "Circle tight around your head (8 left + 8 right) — ribs locked, head still",
             ],
             "timers": [{"label": "60s Rest", "sec": 60, "sub": "Shake out shoulders, breathe steady"}],
@@ -408,11 +687,11 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
                 {"label": "60s Rest", "sec": 60, "sub": "Relax shoulders and catch your breath"},
             ],
         }
-    elif "pushup" in low or "push-up" in low:
-        n_sets = _extract_sets_count(raw, 3)
+    elif "pushup" in low or "push-up" in low or "push up" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 12, "", "60s REST")
         card = {
             "title": "Pushups",
-            "badge": f"{n_sets} × 12 REPS • 60s REST",
+            "badge": badge,
             "badge_tone": "work",
             "icon": "pushup",
             "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
@@ -423,17 +702,18 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
             "timers": [{"label": "60s Rest", "sec": 60, "sub": "Shake out arms & chest"}],
         }
     elif "goblet" in low or ("squat" in low and "split" not in low):
-        n_sets = _extract_sets_count(raw, 3)
-        weight_lbl = "30 lb" if "30" in low else ("15 lb" if "15" in low else "30 lb")
-        title = f"Goblet Squat ({weight_lbl})" if "goblet" in low or "kettlebell" in low else "Bodyweight Squats"
+        n_sets, badge = _fmt_rep_badge(raw, 3, 12, "", "60–90s REST")
+        w_lbl = _extract_weight_label(raw)
+        is_kb = "goblet" in low or "kettlebell" in low or bool(w_lbl)
+        title = (f"Goblet Squat ({w_lbl})" if w_lbl else "Goblet Squat") if is_kb else "Bodyweight Squats"
         card = {
             "title": title,
-            "badge": f"{n_sets} × 12 REPS • 60–90s REST",
+            "badge": badge,
             "badge_tone": "work",
             "icon": "goblet_squat",
             "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
             "cues": [
-                f"Hold {weight_lbl} bell tight to chest, flat back, heels planted",
+                "Hold weight tight to chest (or arms forward), flat back, heels planted" if is_kb else "Chest tall, flat back, heels planted, sit hips back and down",
                 "Drive knees over toes and exhale as you stand up",
             ],
             "timers": [
@@ -441,17 +721,18 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
                 {"label": "90s Rest", "sec": 90, "sub": "Full leg recovery before next set"},
             ],
         }
-    elif "overhead press" in low:
-        n_sets = _extract_sets_count(raw, 3)
+    elif "overhead press" in low or "shoulder press" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 8, "/ARM" if "kb" in low or "kettlebell" in low else "", "60–90s REST")
+        w_lbl = _extract_weight_label(raw)
         card = {
-            "title": "Overhead Press (30 lb)",
-            "badge": f"{n_sets} × 8 / ARM • 60–90s REST",
+            "title": f"Overhead Press ({w_lbl})" if w_lbl else "Overhead Press",
+            "badge": badge,
             "badge_tone": "work",
             "icon": "overhead_press",
             "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
             "cues": [
                 "Brace abs, straight wrist, press straight up with bicep by ear",
-                "Exhale on every press — drop to 15 lb if shoulder feels tight",
+                "Exhale on every press — keep ribs down and avoid leaning back",
             ],
             "timers": [
                 {"label": "60s Rest", "sec": 60, "sub": "Relax shoulders, switch sides fresh"},
@@ -459,24 +740,25 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
             ],
         }
     elif "tricep" in low:
-        n_sets = _extract_sets_count(raw, 3)
+        n_sets, badge = _fmt_rep_badge(raw, 3, 12, "", "60s REST")
+        w_lbl = _extract_weight_label(raw)
         card = {
-            "title": "Overhead Tricep Ext (15 lb)",
-            "badge": f"{n_sets} × 12 REPS • 60s REST",
+            "title": f"Overhead Tricep Ext ({w_lbl})" if w_lbl else "Overhead Tricep Ext",
+            "badge": badge,
             "badge_tone": "work",
             "icon": "tricep_ext",
             "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
             "cues": [
-                "Hold 15 lb bell by the horns overhead, elbows tucked near ears",
+                "Hold weight overhead, keep elbows tucked near ears",
                 "Lower slowly behind head and extend straight up on an exhale",
             ],
             "timers": [{"label": "60s Rest", "sec": 60, "sub": "Shake out triceps"}],
         }
-    elif "situp" in low or "sit-up" in low:
-        n_sets = _extract_sets_count(raw, 3)
+    elif "situp" in low or "sit-up" in low or "sit up" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 15, "", "60s REST")
         card = {
             "title": "Situps",
-            "badge": f"{n_sets} × 15 REPS • 60s REST",
+            "badge": badge,
             "badge_tone": "work",
             "icon": "situp",
             "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
@@ -487,24 +769,26 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
             "timers": [{"label": "60s Rest", "sec": 60, "sub": "Relax core and breathe deep"}],
         }
     elif "row" in low:
-        n_sets = _extract_sets_count(raw, 3)
+        n_sets, badge = _fmt_rep_badge(raw, 3, 12, "/ARM", "60s REST")
+        w_lbl = _extract_weight_label(raw)
         card = {
-            "title": "Single-Arm KB Row (30 lb)",
-            "badge": f"{n_sets} × 12 / ARM • 60s REST",
+            "title": f"Single-Arm Row ({w_lbl})" if w_lbl else "Single-Arm Row",
+            "badge": badge,
             "badge_tone": "work",
             "icon": "kb_row",
             "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
             "cues": [
                 "Brace free forearm on front thigh, flat back from head to hips",
-                "Pull 30 lb bell back toward your hip (not chest) and squeeze lats",
+                "Pull weight back toward your hip (not chest) and squeeze lats",
             ],
             "timers": [{"label": "60s Rest", "sec": 60, "sub": "Stand tall and shake out grip"}],
         }
     elif "swing" in low:
-        n_sets = _extract_sets_count(raw, 4)
+        n_sets, badge = _fmt_rep_badge(raw, 4, 15, "", "60s REST")
+        w_lbl = _extract_weight_label(raw)
         card = {
-            "title": "Two-Hand KB Swings (30 lb)",
-            "badge": f"{n_sets} × 15 REPS • 60s REST",
+            "title": f"Two-Hand KB Swings ({w_lbl})" if w_lbl else "Two-Hand KB Swings",
+            "badge": badge,
             "badge_tone": "work",
             "icon": "kb_swing",
             "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
@@ -515,10 +799,11 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
             "timers": [{"label": "60s Rest", "sec": 60, "sub": "Catch your breath between swing sets"}],
         }
     elif "curl" in low or "bicep" in low:
-        n_sets = _extract_sets_count(raw, 3)
+        n_sets, badge = _fmt_rep_badge(raw, 3, 12, "/ARM", "60s REST")
+        w_lbl = _extract_weight_label(raw)
         card = {
-            "title": "KB Bicep Curls (15 lb)",
-            "badge": f"{n_sets} × 12 / ARM • 60s REST",
+            "title": f"Bicep Curls ({w_lbl})" if w_lbl else "Bicep Curls",
+            "badge": badge,
             "badge_tone": "work",
             "icon": "kb_curl",
             "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
@@ -531,19 +816,38 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
     elif "suitcase" in low or "carry" in low:
         n_sets = _extract_sets_count(raw, 3)
         hold_s = _extract_hold_seconds(raw) or 40
+        w_lbl = _extract_weight_label(raw)
         card = {
-            "title": "KB Suitcase Carry (30 lb)",
+            "title": f"Suitcase Carry ({w_lbl})" if w_lbl else "Suitcase Carry",
             "badge": f"{n_sets} × {hold_s}s / SIDE • 60s REST",
             "badge_tone": "work",
             "icon": "suitcase_carry",
             "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
             "cues": [
-                "Hold 30 lb bell in one hand, walk tall with shoulders dead level",
+                "Hold weight in one hand, walk tall with shoulders dead level",
                 "Brace obliques so you don't lean away from the weight — breathe steady",
             ],
             "timers": [
                 {"label": f"{hold_s}s Carry", "sec": hold_s, "sub": "Walk tall — keep shoulders level", "primary": True},
-                {"label": "60s Rest", "sec": 60, "sub": "Set bell down with flat back, shake out grip"},
+                {"label": "60s Rest", "sec": 60, "sub": "Set weight down with flat back, shake out grip"},
+            ],
+        }
+    elif "weight" in low or "dumbbell" in low or "barbell" in low or "lift" in low or "strength" in low:
+        sets, val, is_sec, suf = _extract_reps_or_hold(raw)
+        badge = _fmt_rep_badge(raw, sets, val, suf, "60s REST")[1] if sets and val else f"{dur} MIN • STRENGTH"
+        card = {
+            "title": raw or "Weight Lifting",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "weight_lifting",
+            "sets": [f"Set {i}" for i in range(1, (sets or 3) + 1)] if sets else [],
+            "cues": [
+                "Brace your core, keep wrists stacked, control both the lift and lowering phase",
+                "Exhale on effort and rest 60–90 seconds between working sets",
+            ],
+            "timers": [
+                {"label": "60s Rest", "sec": 60, "sub": "Recover between sets", "primary": True},
+                {"label": f"{dur}:00 Block", "sec": max(30, dur * 60), "sub": raw},
             ],
         }
     elif "cooldown" in low or "cool-down" in low or "cool down" in low:
@@ -562,6 +866,18 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
                 {"label": f"{dur}:00 Total", "sec": max(30, dur * 60), "sub": "Full cooldown stretch"},
             ],
         }
+    elif "yoga" in low:
+        card = {
+            "title": raw or "Yoga Session",
+            "badge": f"{dur} MIN • MOBILITY",
+            "badge_tone": "calm",
+            "icon": "yoga_downdog",
+            "cues": [
+                "Move slowly with your breath — steady inhale, long slow exhale",
+                "Keep joints comfortable and never force a stretch past mild tension",
+            ],
+            "timers": [{"label": f"{dur}:00 Yoga", "sec": max(60, dur * 60), "sub": "Steady breath and smooth transitions", "primary": True}],
+        }
     elif "meditation" in low or "stoic" in low or "zen" in low:
         card = {
             "title": "Zen / Stoic Meditation",
@@ -571,7 +887,7 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
             "is_meditation": True,
             "cues": [
                 "Sit upright on mat or chair, shoulders dropped, eyes soft or closed",
-                "Count slow breaths (4 sec in, 6 sec out) + set one Stoic intention",
+                "Count slow breaths (4 sec in, 6 sec out) + set one calm intention",
             ],
             "timers": [
                 {"label": f"{dur}:00 Meditate", "sec": max(60, dur * 60), "sub": "4s inhale, 6s exhale — steady calm focus", "primary": True},
@@ -579,43 +895,58 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
             ],
         }
     else:
+        # Unknown exercise: NEVER display a mismatched illustration!
+        sets, val, is_sec, suf = _extract_reps_or_hold(raw)
+        if sets and val:
+            _, badge = _fmt_rep_badge(raw, sets, val, suf, "60s REST")
+        else:
+            badge = f"{dur} MIN"
+        timers = []
+        if is_sec and val:
+            timers.append({"label": f"{val}s Hold", "sec": val, "sub": raw, "primary": True})
+        timers.append({"label": f"{dur}:00 Timer", "sec": max(30, dur * 60), "sub": raw})
+        timers.append({"label": "60s Rest", "sec": 60, "sub": "Rest between sets"})
         card = {
             "title": raw or "Workout Block",
-            "badge": f"{dur} MIN",
+            "badge": badge,
             "badge_tone": "work",
-            "icon": "warmup",
+            "icon": None,
+            "sets": [f"Set {i}" for i in range(1, sets + 1)] if sets else [],
             "cues": [
-                "Controlled form, exhale on effort, never hold your breath",
-                "Stay hydrated and pace yourself cleanly",
+                "Controlled form throughout the full range of motion — exhale on effort",
+                "Keep your core braced, pace yourself steadily, and stay hydrated",
             ],
-            "timers": [
-                {"label": f"{dur}:00 Timer", "sec": max(30, dur * 60), "sub": raw},
-                {"label": "60s Rest", "sec": 60, "sub": "Rest between sets"},
-            ],
+            "timers": timers,
         }
 
     return [_attach_meta(card, row)], None
 
 
-def _summarize_day_theme(rows: list[dict], weekday: int) -> tuple[str, str, str]:
+def _summarize_day_theme(rows: list[dict], weekday: int, default_split: dict | None = None) -> tuple[str, str, str]:
     joined = " ".join((r.get("activity") or "").lower() for r in rows)
     if "psvr2" in joined:
-        return ("PSVR2 Cardio, Core & Mindfulness", "PSVR2 + Core", "PSVR2, 15 lb Kettlebell & Mat")
+        return ("PSVR2 Cardio & Core", "PSVR2 + Core", "PSVR2 & Mat")
     if "treadmill" in joined:
-        return ("Treadmill Cardio & Core", "Treadmill + Core", "Flat Treadmill, 30 lb Kettlebell & Mat")
+        return ("Treadmill Cardio & Core", "Treadmill", "Treadmill & Mat")
+    if "bird dog" in joined or "dead bug" in joined or "side plank" in joined or "bicycle" in joined or "russian twist" in joined or "leg raise" in joined:
+        return ("Core Strength & Stability", "Core Workout", "Exercise Mat")
     if "yoga" in joined:
-        return ("Recovery Yoga & Mindfulness", "9-Pose Yoga", "Yoga Mat")
-    if "full-body stretching" in joined:
+        return ("Recovery Yoga & Mobility", "Yoga", "Yoga Mat")
+    if "full-body stretching" in joined or (joined and all(w in joined for w in ("stretch",)) and len(rows) <= 2):
         return ("Full-Body Stretching", "Stretching", "Yoga Mat")
     if "swing" in joined or "row" in joined:
-        return ("Pull, Hinge & Biceps", "Pull & Swings", "30 lb & 15 lb Kettlebells & Mat")
-    if "goblet" in joined or "overhead press" in joined or "pushup" in joined:
-        return ("Push, Legs & Triceps", "Push & Legs", "30 lb & 15 lb Kettlebells & Mat")
-    spec = STANDARD_SPLIT[weekday]
+        return ("Pull, Hinge & Back", "Pull & Back", "Weights & Mat")
+    if "weight" in joined or "dumbbell" in joined or "barbell" in joined:
+        return ("Strength & Conditioning", "Strength", "Weights & Mat")
+    if "goblet" in joined or "overhead press" in joined or "pushup" in joined or "lunge" in joined:
+        return ("Strength & Core", "Strength", "Mat / Bodyweight")
+    split = default_split or STANDARD_SPLIT
+    spec = split[weekday]
     return (spec["theme"], spec["short"], spec["equipment"])
 
 
 def build_week_payload(conn, person: str, start_param: str | None, client_date_param: str | None) -> dict:
+    import json as _json
     try:
         today = dt.date.fromisoformat(client_date_param) if client_date_param else dt.date.today()
     except ValueError:
@@ -625,6 +956,17 @@ def build_week_payload(conn, person: str, start_param: str | None, client_date_p
         ref = dt.date.fromisoformat(start_param) if start_param else today
     except ValueError:
         ref = today
+
+    # Pick core-focused fallback split if user selected core focus in Setup/Coach
+    default_split = STANDARD_SPLIT
+    try:
+        pr = conn.execute("SELECT prefs_json FROM person_prefs WHERE person=?", (person,)).fetchone()
+        if pr and pr["prefs_json"]:
+            pobj = _json.loads(pr["prefs_json"])
+            if "core" in str(pobj.get("workout_focus") or "").lower():
+                default_split = CORE_SPLIT
+    except Exception:
+        pass
 
     monday = ref - dt.timedelta(days=ref.weekday())
     sunday = monday + dt.timedelta(days=6)
@@ -670,7 +1012,7 @@ def build_week_payload(conn, person: str, start_param: str | None, client_date_p
             rows = l_rows
             source = "logged"
         else:
-            rows = [dict(x, planned_id=None, logged=False) for x in STANDARD_SPLIT[wd]["items"]]
+            rows = [dict(x, planned_id=None, logged=False) for x in default_split[wd]["items"]]
             source = "split"
 
         cards: list[dict] = []
@@ -684,7 +1026,7 @@ def build_week_payload(conn, person: str, start_param: str | None, client_date_p
             card["num"] = idx
 
         total_min = int(round(sum(float(r.get("duration_min") or 0) for r in rows)))
-        theme, short, equipment = _summarize_day_theme(rows, wd)
+        theme, short, equipment = _summarize_day_theme(rows, wd, default_split)
 
         days.append({
             "date": iso,

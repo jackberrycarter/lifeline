@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.24.3",
-  "released": "2026-12-24",
-  "summary": "Replaced static badges with a live Personal Records board at the top of Home."
+  "version": "2026.12.25.1",
+  "released": "2026-12-25",
+  "summary": "Fixed Coach 'Failed to fetch' crashes/timeouts, added Workout-Only mode & Fitness Coach with workout plan cards and desktop reminders, and upgraded Visual Workout Guide with 10 new core/strength illustrations and clean fallback cards."
 }

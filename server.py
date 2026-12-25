@@ -6,6 +6,7 @@ import binascii
 import contextlib
 import datetime
 import difflib
+import http.client
 import json
 import os
 import py_compile
@@ -17,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import workout_guide
 import ssl
 import uuid
@@ -25,6 +27,16 @@ import urllib.error
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
+
+_LOG_LOCK = threading.Lock()
+AI_NETWORK_ERRORS = (
+    urllib.error.URLError,
+    TimeoutError,
+    OSError,
+    http.client.HTTPException,
+    json.JSONDecodeError,
+    ValueError,
+)
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 VERSION_PATH = os.path.join(_SCRIPT_DIR, "version.json")
@@ -56,7 +68,36 @@ HOST = os.environ.get("HOST", "0.0.0.0")
 DB_PATH = os.path.join(DATA_DIR, "tracker.db")
 PHOTOS_DIR = os.path.join(DATA_DIR, "photos")
 SETTINGS_PATH = os.path.join(DATA_DIR, "settings.json")
+LOG_PATH = os.path.join(DATA_DIR, "server.log")
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
+
+
+def _log_error(context, exc=None):
+    """Write timestamped diagnostics to DATA_DIR/server.log (and stderr when
+    available). Safe under pythonw.exe on Windows where stdout/stderr are None."""
+    ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    lines = [f"[{ts}] {context}"]
+    if exc is not None:
+        lines.append(f"  {type(exc).__name__}: {exc}")
+        tb = traceback.format_exc()
+        if tb and tb.strip() != "NoneType: None":
+            lines.append(tb.rstrip())
+    msg = "\n".join(lines) + "\n"
+    with _LOG_LOCK:
+        with contextlib.suppress(Exception):
+            os.makedirs(DATA_DIR, exist_ok=True)
+            if os.path.exists(LOG_PATH) and os.path.getsize(LOG_PATH) > 1024 * 1024:
+                with open(LOG_PATH, "rb") as rf:
+                    rf.seek(-256 * 1024, os.SEEK_END)
+                    tail = rf.read()
+                with open(LOG_PATH, "wb") as wf:
+                    wf.write(tail)
+            with open(LOG_PATH, "a", encoding="utf-8") as fh:
+                fh.write(msg)
+        if sys.stderr is not None:
+            with contextlib.suppress(Exception):
+                sys.stderr.write(msg)
+                sys.stderr.flush()
 TLS_CERT = os.environ.get("TLS_CERT", os.path.join(_DEFAULT_TLS_DIR, "cert.pem"))
 TLS_KEY = os.environ.get("TLS_KEY", os.path.join(_DEFAULT_TLS_DIR, "key.pem"))
 
@@ -1195,6 +1236,9 @@ def _build_coach_profile_text(person, goals):
     coach_row = conn.execute(
         "SELECT profile_json FROM coach_profile WHERE person=?", (person,)
     ).fetchone()
+    prefs_row = conn.execute(
+        "SELECT prefs_json FROM person_prefs WHERE person=?", (person,)
+    ).fetchone()
     conn.close()
 
     lines = []
@@ -1232,13 +1276,35 @@ def _build_coach_profile_text(person, goals):
         else "Equipment available at home: not specified, assume bodyweight-only"
     )
     lines.append(f"Preferred daily workout start time: {_workout_start_time(goals)}")
+    if prefs_row and prefs_row["prefs_json"]:
+        try:
+            pr = json.loads(prefs_row["prefs_json"])
+            wfocus = (pr.get("workout_focus") or "").strip()
+            if wfocus:
+                lines.append(f"Primary workout focus: {wfocus}")
+            if isinstance(pr.get("track"), dict) and pr["track"].get("food") is False:
+                lines.append("Mode: Workout & fitness only (not tracking food/calories)")
+        except (ValueError, TypeError):
+            pass
     if coach_row and coach_row["profile_json"]:
         try:
             cp = json.loads(coach_row["profile_json"])
             notes = [str(n).strip() for n in (cp.get("notes") or []) if str(n).strip()]
-            act_bg = (cp.get("answers") or {}).get("activity")
+            ans = cp.get("answers") or {}
+            if ans.get("fitness_goal"):
+                lines.append(f"Workout goal: {ans['fitness_goal']}")
+            if ans.get("equipment"):
+                lines.append(f"Coach-noted equipment: {ans['equipment']}")
+            if ans.get("schedule"):
+                lines.append(f"Schedule preference: {ans['schedule']}")
+            if ans.get("limits"):
+                lines.append(f"Injuries / limits: {ans['limits']}")
+            act_bg = ans.get("activity")
             if act_bg:
                 lines.append(f"Daily activity background: {act_bg}")
+            focus = [str(f).strip() for f in (cp.get("focus_areas") or []) if str(f).strip()]
+            if focus:
+                lines.append("Coach focus areas: " + "; ".join(focus))
             if notes:
                 lines.append("Coaching & training notes: " + " | ".join(notes))
         except (ValueError, TypeError):
@@ -1351,46 +1417,37 @@ def _schedule_day_segments(segments, start_time):
 def _claude_generate_workout_plan(stats_text, timeout=90):
     prompt = (
         "You are an experienced strength & conditioning coach building this "
-        "person's workout schedule for the coming week. You're given their whole "
-        "recent picture below -- coaching & training notes, equipment, weight/BMI "
-        "trend, blood pressure, sleep, medication adherence, food-logging "
-        "consistency, and their exact week-by-week completed exercise history -- "
-        "so you can apply real progressive overload instead of repeating a static "
-        "template. Use ONLY the facts given below; never give medical diagnoses "
-        "or estimate calories burned (the app calculates calories when logged).\n\n"
-        "How to actually coach and scale this week:\n"
-        "- Honor their coaching/training notes and strength baseline FIRST. If their "
-        "notes say they have a strong baseline and want to build muscle / get stronger, "
-        "program real progressive strength workouts using their actual equipment -- "
-        "NOT timid 5-minute rehab workouts. Respect hypertension with joint-smart "
-        "form and steady breathing, not by under-training them.\n"
-        "- ALWAYS prescribe concrete single-target sets x reps on every strength move "
-        "(e.g. 'Pushups (3x14)', 'Kettlebell goblet squats 30 lb (3x14)', "
-        "'Kettlebell single-arm rows 30 lb (3x14/arm)', 'Kettlebell swings 30 lb (4x15)', "
-        "'Plank (3x50s)'). Do NOT write vague ranges like 12-15 -- pick one exact target "
-        "for this week so next week can progress cleanly from it.\n"
-        "- PROGRESSIVE OVERLOAD RULE: Look closely at the most recent week's completed "
-        "exercises and adherence:\n"
-        "  * If they completed 3+ active days (or most of their planned workouts) with "
-        "stable BP/sleep: PROGRESS the exercises they completed! Bump strength moves by "
-        "+2 reps/set (e.g. 3x12 -> 3x14 -> 3x16), +5 to 10s on planks, or +0.2 mph pace / "
-        "+3 min on flat treadmill walks (or brisk pace intervals). Once a move reaches 16-20 reps/set on bodyweight or "
-        "fixed kettlebell weight, step up to 4 sets (e.g. 4x12 -> 4x15) OR progress to a "
-        "harder variation (e.g. Decline Pushups, Tempo/Pause Goblet Squats, Bulgarian Split "
-        "Squats, Single-Arm KB Clean & Press, Weighted Situps, KB Gorilla Rows, Single-Leg RDLs).\n"
-        "  * If they missed most of the week or BP/sleep spiked badly: HOLD last week's "
-        "numbers steady instead of jumping ahead.\n"
-        "- Structure a balanced 7-day week: 3 Strength days (Push/Legs/Triceps + Pull/Hinge/Biceps), "
-        "2 dedicated Cardio days (honor their training notes for which cardio modality fits each day -- e.g. PSVR2 VR Cardio 25-30 min on days off using Beat Saber / Pistol Whip / Synth Riders Force Mode / OhShape, and flat treadmill brisk walk or pace intervals 20-30 min on workdays; "
-        "NEVER prescribe incline on a flat/no-incline treadmill; progress duration +3 min or pace/difficulty when completed consistently) + carries/core, and 2 Rest/Recovery Yoga days "
-        "(Strength & Mobility Yoga on yoga mat - 18, optionally paired with Full-Body Stretching - 12). Alternate Strength and Cardio/Recovery days so they "
-        "don't stack heavy lifting back-to-back without recovery, using their home equipment.\n"
-        "- For each active strength day, write 4-6 segments in order: a 5-min warm-up stretch, "
-        "3-4 main strength/core moves with sets x reps, and a 5-min cooldown stretch. "
-        "On recovery days, schedule 'Strength & Mobility Yoga (9-pose poster) - 18' or 'Full-Body Stretching (12-stretch poster) - 12'. "
-        "If their training notes include daily Zen/Stoic Meditation, ALWAYS append 'Zen/Stoic Meditation - <minutes>' "
-        "as the final segment every day, ramping gradually as logged consistently (5 min -> 8 min -> 10 min -> 12 min -> 15 min cap). "
-        "Give only each segment's duration in whole minutes after ' - ' at the end of the line, "
+        "person's workout schedule for the coming week. You're given their real "
+        "profile below -- workout focus, coaching & training notes, equipment on hand, "
+        "health conditions/limits, weight/BMI, BP, sleep, and their week-by-week "
+        "completed exercise history -- so you can tailor every day to THEM and apply "
+        "progressive overload instead of a generic template. Use ONLY the facts given "
+        "below; never give medical diagnoses or estimate calories burned (the app "
+        "calculates calories when logged).\n\n"
+        "How to coach and scale this week:\n"
+        "- Honor their primary workout focus, coaching notes, and available equipment FIRST. "
+        "If their focus is core workouts, program real progressive core & stability sessions "
+        "(e.g. 'Forearm plank (3x45s)', 'Side plank (3x30s/side)', 'Bird dogs (3x10/side)', "
+        "'Dead bugs (3x10/side)', 'Bicycle crunches (3x15)', 'Russian twists (3x20)', "
+        "'Leg raises (3x12)', 'Glute bridges (3x15)', 'Mountain climbers (3x30s)', "
+        "'Superman holds (3x12)', 'Situps (3x15)'). ONLY prescribe equipment listed in "
+        "their profile (never assume kettlebells, treadmill, or VR headsets unless listed).\n"
+        "- ALWAYS prescribe concrete single-target sets x reps or hold times on every strength/core "
+        "move (e.g. 'Pushups (3x12)', 'Bodyweight squats (3x15)', 'Lunges (3x10/leg)', "
+        "'Forearm plank (3x45s)', 'Bird dogs (3x8/side)'). Do NOT write vague ranges like 12-15.\n"
+        "- PROGRESSIVE OVERLOAD RULE: Look at the most recent week's completed exercises:\n"
+        "  * If they completed 3+ active days consistently: progress completed moves by +2 reps/set "
+        "or +5 to 10s on holds, or step up from 3 sets to 4 sets once hitting 16-20 reps.\n"
+        "  * If they are just starting or missed most of last week: keep loads approachable and sustainable.\n"
+        "- Respect any listed injuries, joint limits, or health conditions (e.g. avoid moves that "
+        "aggravate listed injuries; keep steady breathing if blood pressure is elevated).\n"
+        "- Structure a balanced 7-day week with rest or light recovery/mobility days mixed in "
+        "(honor their schedule preference if given; otherwise 4-5 active days + 2-3 recovery/rest days).\n"
+        "- For each active day, write 4-6 segments in order: a 5-min 'Warm-up stretch', "
+        "3-4 main exercises with sets x reps, and a 5-min 'Cooldown stretch'. On light mobility days "
+        "you may use 'Full-Body Stretching (12-stretch poster) - 12' or 'Strength & Mobility Yoga (9-pose poster) - 18'. "
+        "Only include meditation if their notes ask for it.\n"
+        "- Give only each segment's duration in whole minutes after ' - ' at the end of the line, "
         "never a clock time.\n\n"
         f"Data:\n{stats_text}\n\n"
         "Respond in exactly this format and nothing else: each of the 7 days (Monday through "
@@ -1424,15 +1481,10 @@ def _claude_generate_workout_plan(stats_text, timeout=90):
             text = "\n".join(
                 b["text"] for b in data.get("content", []) if b.get("type") == "text"
             ).strip() or None
-        except (
-            urllib.error.URLError,
-            TimeoutError,
-            ValueError,
-            json.JSONDecodeError,
-        ) as e:
+        except AI_NETWORK_ERRORS as e:
             if not OLLAMA_URL:
                 raise
-            print(f"workout-claude failed, falling back to Ollama: {e}", flush=True)
+            _log_error("workout-claude failed, falling back to Ollama", e)
     if text is None:
         if not OLLAMA_URL:
             raise ValueError("no AI backend configured")
@@ -1551,12 +1603,12 @@ def _anthropic_messages_to_ollama(messages, system):
 
 
 def _ollama_chat(messages, system=None, tools=None, timeout=90):
-    """Local model backing the meal-planner chat, in the same Anthropic-style
+    """Local model backing chat endpoints, in the same Anthropic-style
     {"content": [blocks]} shape the chat loop and its persisted message
-    history already use, so the rest of h_post_plan_chat and the frontend's
-    stored mealChatHistory don't need to change. Ollama tool calls carry no
-    id, so we mint one here purely so this app's existing tool_use_id/
-    tool_result matching keeps working unchanged."""
+    history already use. Handles stringified tool arguments and older Ollama
+    versions that reject the 'think' parameter."""
+    if not OLLAMA_URL:
+        raise ValueError("Ollama URL isn't configured — open Setup to connect Ollama or Claude.")
     ollama_messages = _anthropic_messages_to_ollama(messages, system)
     body = {
         "model": OLLAMA_MODEL,
@@ -1567,26 +1619,64 @@ def _ollama_chat(messages, system=None, tools=None, timeout=90):
     if tools:
         body["tools"] = _anthropic_tools_to_ollama(tools)
     url = f"{OLLAMA_URL}/api/chat"
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode(),
-        method="POST",
-        headers={"Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read())
-    msg = data.get("message", {})
+
+    def _post(payload):
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read())
+
+    try:
+        data = _post(body)
+    except urllib.error.HTTPError as e:
+        err_body = ""
+        with contextlib.suppress(Exception):
+            err_body = e.read().decode("utf-8", errors="replace")
+        # Older Ollama builds or models that don't support tools/think may 400
+        retried = False
+        if e.code == 400 and "think" in err_body.lower() and "think" in body:
+            body2 = dict(body)
+            body2.pop("think", None)
+            data = _post(body2)
+            retried = True
+        elif e.code == 400 and "does not support tools" in err_body.lower() and "tools" in body:
+            body2 = dict(body)
+            body2.pop("tools", None)
+            data = _post(body2)
+            retried = True
+        if not retried:
+            raise urllib.error.HTTPError(
+                e.url, e.code, f"{e.reason}: {err_body[:300]}", e.hdrs, None
+            )
+
+    msg = data.get("message") or {}
     content = []
     if msg.get("content"):
-        content.append({"type": "text", "text": msg["content"]})
+        content.append({"type": "text", "text": str(msg["content"])})
     for tc in msg.get("tool_calls") or []:
-        fn = tc.get("function", {})
+        fn = tc.get("function") if isinstance(tc, dict) else {}
+        if not isinstance(fn, dict):
+            continue
+        raw_args = fn.get("arguments")
+        if isinstance(raw_args, str):
+            try:
+                parsed_args = json.loads(raw_args)
+            except json.JSONDecodeError:
+                parsed_args = {}
+        elif isinstance(raw_args, dict):
+            parsed_args = raw_args
+        else:
+            parsed_args = {}
         content.append(
             {
                 "type": "tool_use",
                 "id": f"local_{uuid.uuid4().hex[:12]}",
                 "name": fn.get("name"),
-                "input": fn.get("arguments") or {},
+                "input": parsed_args if isinstance(parsed_args, dict) else {},
             }
         )
     return {"content": content}
@@ -1646,16 +1736,15 @@ def _coach_chat(messages, system=None, tools=None, timeout=90):
     if COACH_MODEL and ANTHROPIC_API_KEY:
         try:
             return _claude_chat(messages, system=system, tools=tools, timeout=timeout)
-        except (
-            urllib.error.URLError,
-            TimeoutError,
-            ValueError,
-            json.JSONDecodeError,
-        ) as e:
+        except AI_NETWORK_ERRORS as e:
+            if not OLLAMA_URL:
+                raise
             detail = (
-                e.read().decode()[:300] if isinstance(e, urllib.error.HTTPError) else e
+                e.read().decode()[:300]
+                if isinstance(e, urllib.error.HTTPError) and e.fp is not None
+                else e
             )
-            print(f"coach-claude failed, falling back to Ollama: {detail}", flush=True)
+            _log_error(f"coach-claude failed, falling back to Ollama: {detail}")
     return _ollama_chat(messages, system=system, tools=tools, timeout=timeout)
 
 
@@ -1932,26 +2021,112 @@ INTAKE_TOPICS = [
     ("preferences", "Foods they love and won't give up, and foods they can't stand"),
 ]
 INTAKE_TOPIC_KEYS = [k for k, _ in INTAKE_TOPICS]
+FITNESS_INTAKE_TOPICS = [
+    (
+        "fitness_goal",
+        "What they want to focus on (e.g. core strength, general strength, cardio, mobility, or staying consistent)",
+    ),
+    (
+        "equipment",
+        "What gear and space they have (bodyweight/mat only, dumbbells, kettlebells, pull-up bar, gym, etc.)",
+    ),
+    (
+        "schedule",
+        "How many days a week, how many minutes per workout, and what time of day works best",
+    ),
+    (
+        "limits",
+        "Any injuries, sore joints, lower-back/knee issues, or movements they want to avoid",
+    ),
+]
+FITNESS_INTAKE_TOPIC_KEYS = [k for k, _ in FITNESS_INTAKE_TOPICS]
+ALL_INTAKE_TOPIC_KEYS = INTAKE_TOPIC_KEYS + FITNESS_INTAKE_TOPIC_KEYS
 ACTIVITY_FACTORS = {"sedentary": 1.2, "light": 1.375, "moderate": 1.55, "active": 1.725}
 
 COACH_RECORD_INTAKE_TOOL = {
     "name": "record_intake",
     "description": (
         "Save what the client told you about one intake topic, as a short factual summary in "
-        "your own words (1-3 sentences, include specifics like portions, times, brands). Call it "
+        "your own words (1-3 sentences, include specifics). Call it "
         "as soon as a topic has been answered, then move on to the next topic. Also fill the "
         "optional structured fields whenever the client has given them."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
-            "topic": {"type": "string", "enum": INTAKE_TOPIC_KEYS},
+            "topic": {"type": "string", "enum": ALL_INTAKE_TOPIC_KEYS},
             "summary": {"type": "string"},
             "sex": {"type": "string", "enum": ["male", "female"]},
             "goal_weight_lb": {"type": "number"},
             "activity_level": {"type": "string", "enum": list(ACTIVITY_FACTORS)},
         },
         "required": ["topic", "summary"],
+    },
+}
+COACH_SWITCH_MODE_TOOL = {
+    "name": "switch_coach_mode",
+    "description": (
+        "Switch between 'fitness' mode (workouts/core/exercise coaching only, no food or calorie "
+        "intake) and 'nutrition' mode (full nutrition + fitness coaching). Call this immediately "
+        "whenever the client says they don't want to track calories/food and just want workout or "
+        "core coaching."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "mode": {"type": "string", "enum": ["fitness", "nutrition"]},
+            "focus": {
+                "type": "string",
+                "description": "Short note on what they want to focus on, e.g. 'core workouts'",
+            },
+        },
+        "required": ["mode"],
+    },
+}
+COACH_PROPOSE_WORKOUT_TOOL = {
+    "name": "propose_workout_plan",
+    "description": (
+        "Propose a workout routine to add to the client's Workout calendar and Visual Guide. "
+        "Use specific exercise names with sets x reps or hold times (e.g. 'Warm-up stretch', "
+        "'Bird dogs (3x8/side)', 'Dead bugs (3x10/side)', 'Forearm plank (3x45s)', "
+        "'Side plank (3x30s/side)', 'Bicycle crunches (3x15)', 'Russian twists (3x20)', "
+        "'Leg raises (3x12)', 'Glute bridges (3x15)', 'Mountain climbers (3x30s)', "
+        "'Superman holds (3x12)', 'Pushups (3x12)', 'Bodyweight squats (3x15)', "
+        "'Lunges (3x10/leg)', 'Cooldown stretch'). Nothing is scheduled until they tap confirm."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "title": {
+                "type": "string",
+                "description": "Short name for this plan, e.g. 'Core Strength Week'",
+            },
+            "days": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "day_offset": {
+                            "type": "integer",
+                            "description": "0 = today, 1 = tomorrow, 2 = in 2 days, etc. (0..6)",
+                        },
+                        "exercises": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "activity": {"type": "string"},
+                                    "duration_min": {"type": "number"},
+                                },
+                                "required": ["activity", "duration_min"],
+                            },
+                        },
+                    },
+                    "required": ["day_offset", "exercises"],
+                },
+            },
+        },
+        "required": ["days"],
     },
 }
 COACH_FINISH_INTAKE_TOOL = {
@@ -2039,7 +2214,7 @@ COACH_LOG_FOOD_TOOL = {
         "required": ["description", "meal"],
     },
 }
-COACH_INTAKE_TOOLS = [COACH_RECORD_INTAKE_TOOL, COACH_FINISH_INTAKE_TOOL]
+COACH_INTAKE_TOOLS = [COACH_RECORD_INTAKE_TOOL, COACH_FINISH_INTAKE_TOOL, COACH_SWITCH_MODE_TOOL]
 COACH_LOG_EXERCISE_TOOL = {
     "name": "log_exercise",
     "description": (
@@ -2109,10 +2284,19 @@ def _estimate_met(activity, intensity=None):
 COACH_ACTIVE_TOOLS = [
     COACH_LOG_FOOD_TOOL,
     COACH_LOG_EXERCISE_TOOL,
+    COACH_PROPOSE_WORKOUT_TOOL,
     COACH_GET_PROGRESS_TOOL,
     COACH_GET_FOOD_LOG_TOOL,
     COACH_REMEMBER_TOOL,
     COACH_RECORD_INTAKE_TOOL,
+    COACH_SWITCH_MODE_TOOL,
+]
+COACH_FITNESS_ACTIVE_TOOLS = [
+    COACH_LOG_EXERCISE_TOOL,
+    COACH_PROPOSE_WORKOUT_TOOL,
+    COACH_GET_PROGRESS_TOOL,
+    COACH_REMEMBER_TOOL,
+    COACH_SWITCH_MODE_TOOL,
 ]
 
 COACH_RULES = (
@@ -2268,7 +2452,42 @@ def _coach_history_for_model(rows):
                 "user",
                 f"(App note: the app showed new daily targets. Status: {p.get('status', 'pending')}.)",
             )
+        elif m["kind"] == "workout_plan":
+            add(
+                "user",
+                f"(App note: the app showed a proposed workout plan '{p.get('title', 'Workout plan')}'. "
+                f"Status: {p.get('status', 'pending')}.)",
+            )
     return turns
+
+
+def _coach_person_prefs(person):
+    conn = get_db()
+    row = conn.execute(
+        "SELECT prefs_json FROM person_prefs WHERE person=?", (person,)
+    ).fetchone()
+    conn.close()
+    if row and row["prefs_json"]:
+        with contextlib.suppress(json.JSONDecodeError, TypeError):
+            data = json.loads(row["prefs_json"])
+            if isinstance(data, dict):
+                return data
+    return {}
+
+
+def _coach_mode(person, prof):
+    p = (prof or {}).get("profile") or {}
+    if p.get("mode") in ("fitness", "nutrition"):
+        return p["mode"]
+    prefs = _coach_person_prefs(person)
+    tr = prefs.get("track") if isinstance(prefs.get("track"), dict) else {}
+    if tr.get("food") is False:
+        return "fitness"
+    return "nutrition"
+
+
+def _coach_topics_for_mode(mode):
+    return FITNESS_INTAKE_TOPICS if mode == "fitness" else INTAKE_TOPICS
 
 
 def _coach_goals(person):
@@ -2518,9 +2737,11 @@ def _coach_file_text(person, prof):
         lines.append(f"Your summary of them: {p['client_summary']}")
     if p.get("focus_areas"):
         lines.append("Focus areas, in order: " + "; ".join(p["focus_areas"]))
-    for k, _label in INTAKE_TOPICS:
+    for k, _label in INTAKE_TOPICS + FITNESS_INTAKE_TOPICS:
         if p["answers"].get(k):
             lines.append(f"Intake - {k}: {p['answers'][k]}")
+    if goals.get("equipment"):
+        lines.append(f"Equipment on file: {goals['equipment']}")
     if p["notes"]:
         lines.append("Notes you've kept: " + " | ".join(p["notes"][-15:]))
     return "\n".join(lines)
@@ -2544,11 +2765,63 @@ def displayname(person):
 
 
 def _coach_system_prompt(person, prof, today):
+    mode = _coach_mode(person, prof)
     file_text = _coach_file_text(person, prof)
     who = displayname(person)
+
+    if mode == "fitness":
+        persona = (
+            f"You are {COACH_NAME}, {who}'s personal fitness & workout coach inside their own "
+            "health app. You talk like an experienced, encouraging, straight-talking strength "
+            "and core coach: practical, specific about form and progression, never preachy. "
+            "They are here for workouts and exercise consistency — DO NOT ask them to track "
+            "calories or food, and DO NOT lecture about dieting unless they explicitly bring it up. "
+            f"Today is {today}."
+        )
+        if prof["status"] == "intake":
+            answers = prof["profile"]["answers"]
+            remaining = [(k, d) for k, d in FITNESS_INTAKE_TOPICS if not answers.get(k)]
+            todo = (
+                "\n".join(f"- {k}: {d}" for k, d in remaining)
+                or "- none, every topic is covered"
+            )
+            return (
+                f"{persona}\n\n"
+                f"This is a quick 2-minute workout intake with {who}. If there are no earlier messages, "
+                "give a warm, short intro and ask the first unanswered question below. Cover the 4 topics "
+                "below 1-2 at a time (if they already told you something, save it with record_intake and "
+                "skip asking again). After each answer, call record_intake.\n\n"
+                f"CLIENT FILE SO FAR:\n{file_text}\n\n"
+                f"WORKOUT TOPICS TO COVER:\n{todo}\n\n"
+                "As soon as those topics are covered (or if the client just asks for a workout right now), "
+                "call finish_intake with a brief summary and focus areas so you can start building their "
+                "routines immediately. If they decide they DO want nutrition/calorie coaching too, call "
+                "switch_coach_mode(mode='nutrition').\n\n"
+                f"{COACH_RULES}"
+            )
+        snapshot = _coach_progress_text(person, 14, today)
+        return (
+            f"{persona}\n\n"
+            f"{who} is in active workout coaching with you. Help them stay consistent, nail proper "
+            "form, and progress their workouts over time.\n"
+            "WORKOUT PLANNING: whenever they ask for a routine, core workout, or weekly schedule, call "
+            "propose_workout_plan with concrete exercises (including sets x reps or hold times like "
+            "'Bird dogs (3x8/side)', 'Dead bugs (3x10/side)', 'Forearm plank (3x45s)', "
+            "'Side plank (3x30s/side)', 'Bicycle crunches (3x15)', 'Glute bridges (3x15)', "
+            "'Russian twists (3x20)', 'Leg raises (3x12)', 'Mountain climbers (3x30s)', "
+            "'Superman holds (3x12)') and durations in minutes. The app turns that into a one-tap card "
+            "that adds straight to their Workout calendar and Visual Guide.\n"
+            "LOGGING: whenever they say they finished a workout, call log_exercise right away so they "
+            "can tap Log to record it. Call remember when they mention lasting preferences, equipment, "
+            "or injuries.\n\n"
+            f"CLIENT FILE:\n{file_text}\n\n"
+            f"LAST 14 DAYS (real tracked data):\n{snapshot}\n\n"
+            f"{COACH_RULES}"
+        )
+
     persona = (
-        f"You are {COACH_NAME}, {who}'s personal nutrition coach inside their own health-tracking app. "
-        "You talk like an experienced, warm, straight-talking dietitian-style coach: practical, a "
+        f"You are {COACH_NAME}, {who}'s personal nutrition and fitness coach inside their own health-tracking app. "
+        "You talk like an experienced, warm, straight-talking coach: practical, a "
         "little funny, encouraging, never preachy or judgmental. You know diabetes-friendly "
         "(steady carbs, fiber, protein at every meal) and DASH-style lower-sodium eating well, and "
         "you favor small specific swaps that fit the foods they actually eat over generic advice. "
@@ -2576,8 +2849,11 @@ def _coach_system_prompt(person, prof, today):
             f"{persona}\n\n"
             f"This is your intake with {who}, a new client. Run it like a real first appointment: "
             "if there are no earlier messages, open with a warm, short intro (who you are, that you'll "
-            "ask some questions to get to know them first, about 10 minutes, and there are no wrong "
-            "answers). Then go through the topics below ONE at a time, in order, 1-2 questions per "
+            "ask some questions to get to know them first, and there are no wrong answers). "
+            "IMPORTANT: If the client says they don't want to track calories/food and are mainly here "
+            "for workouts, core training, or exercise reminders, DO NOT keep asking eating questions — "
+            "immediately call switch_coach_mode(mode='fitness', focus=...) and pivot to their workouts!\n"
+            "Otherwise, go through the topics below ONE at a time, in order, 1-2 questions per "
             "message. React briefly and kindly to each answer, and ask a follow-up when an answer is "
             "vague (how much, how often, what time). Don't lecture or give advice yet -- you're "
             "listening. Anything already in the client file, confirm instead of asking from scratch.\n"
@@ -2606,7 +2882,9 @@ def _coach_system_prompt(person, prof, today):
         "logged days, averages) -- never ask whether they've been logging, you know.\n"
         "LOGGING: whenever the client's message mentions anything they ate or drank, call log_food "
         "right away (one call per meal) -- don't ask permission or ask them to confirm first; the "
-        "app's card IS the confirmation step. When they tell you something lasting about "
+        "app's card IS the confirmation step. Whenever they mention a workout they did, call "
+        "log_exercise. When they want a workout schedule added to their calendar, call "
+        "propose_workout_plan. When they tell you something lasting about "
         "themselves, call remember. If an intake answer has changed, call record_intake.\n"
         "SUGGESTING FOOD: fit it to where they actually are and what they can get in the time they "
         "have -- their file says when and where they eat. If they're buying at a grocery store "
@@ -2883,15 +3161,21 @@ def _coach_item_totals(it):
 
 
 def _coach_apply_record(person, prof, inp):
-    topic = inp.get("topic")
-    if topic not in INTAKE_TOPIC_KEYS or not (inp.get("summary") or "").strip():
+    if not isinstance(inp, dict):
+        return "Not saved: invalid tool arguments."
+    mode = _coach_mode(person, prof)
+    topics = _coach_topics_for_mode(mode)
+    topic_keys = [k for k, _ in topics]
+    topic = str(inp.get("topic") or "").strip()
+    summary = str(inp.get("summary") or "").strip()
+    if topic not in ALL_INTAKE_TOPIC_KEYS or not summary:
         return (
             "Not saved: topic must be one of "
-            + ", ".join(INTAKE_TOPIC_KEYS)
+            + ", ".join(topic_keys)
             + " with a summary."
         )
     p = prof["profile"]
-    p["answers"][topic] = inp["summary"].strip()[:600]
+    p["answers"][topic] = summary[:600]
     # Structured fields only count under their own topic -- otherwise the model
     # "helpfully" guesses an activity level before it has asked about activity.
     if topic == "basics" and inp.get("sex") in ("male", "female"):
@@ -2902,7 +3186,7 @@ def _coach_apply_record(person, prof, inp):
     if topic == "activity" and inp.get("activity_level") in ACTIVITY_FACTORS:
         p["activity_level"] = inp["activity_level"]
     _coach_save(person, prof["status"], p)
-    left = [k for k in INTAKE_TOPIC_KEYS if not p["answers"].get(k)]
+    left = [k for k in topic_keys if not p["answers"].get(k)]
     return f"Saved {topic}. " + (
         f"Topics left: {', '.join(left)}." if left else "All topics covered."
     )
@@ -2912,11 +3196,13 @@ def _coach_intake_catchup(person, prof, coach_question, user_text):
     """The 8B model sometimes moves on to the next question without filing the
     answer it just got. A small second pass, with only the last exchange and
     only the record tool, files whatever that answer covered."""
-    left = [(k, d) for k, d in INTAKE_TOPICS if not prof["profile"]["answers"].get(k)]
+    mode = _coach_mode(person, prof)
+    topics = _coach_topics_for_mode(mode)
+    left = [(k, d) for k, d in topics if not prof["profile"]["answers"].get(k)]
     if not left:
         return
     system = (
-        "You file intake notes for a nutrition coach. Topics not yet filed:\n"
+        f"You file intake notes for a {'fitness' if mode == 'fitness' else 'nutrition'} coach. Topics not yet filed:\n"
         + "\n".join(f"- {k}: {d}" for k, d in left)
         + "\nRead the coach's question and the client's answer. For EACH topic the answer actually "
         "covers, call record_intake with a 1-3 sentence factual summary (fill sex / goal_weight_lb / "
@@ -2927,7 +3213,7 @@ def _coach_intake_catchup(person, prof, coach_question, user_text):
         [{"role": "user", "content": [{"type": "text", "text": msg}]}],
         system=system,
         tools=[COACH_RECORD_INTAKE_TOOL],
-        timeout=90,
+        timeout=35,
     )
     for b in resp.get("content", []):
         if b.get("type") == "tool_use" and b.get("name") == "record_intake":
@@ -2992,6 +3278,7 @@ def _coach_guess_meal(text, client_hour):
 
 
 def _coach_run_turn(person, prof, today, user_text, client_hour=None):
+    t0 = time.monotonic()
     before = dict(prof["profile"]["answers"])
     was_intake = prof["status"] == "intake"
     prev = [
@@ -2999,11 +3286,11 @@ def _coach_run_turn(person, prof, today, user_text, client_hour=None):
     ]
     coach_question = prev[-1]["text"] if prev else ""
     created = _coach_run_turn_inner(person, prof, today, user_text)
-    # Backstop: the 8B model only calls log_food some of the time. If the client
-    # plainly said they ate something and no card came up, make the card here --
-    # it's still just a proposal they confirm, so a false positive costs a tap.
+    mode = _coach_mode(person, prof)
+    # Backstop: the 8B model only calls log_food some of the time. Skip in fitness-only mode.
     if (
-        not was_intake
+        mode != "fitness"
+        and not was_intake
         and user_text
         and ATE_RE.search(user_text)
         and not QUESTION_RE.search(user_text)
@@ -3018,30 +3305,37 @@ def _coach_run_turn(person, prof, today, user_text, client_hour=None):
         )
         if mid:
             created.append(mid)
+    # Only run the extra catchup call if the main turn didn't already burn >45s
     if (
         was_intake
         and prof["status"] == "intake"
         and user_text
         and prof["profile"]["answers"] == before
+        and (time.monotonic() - t0) < 45
     ):
-        with contextlib.suppress(
-            urllib.error.URLError, TimeoutError, json.JSONDecodeError
-        ):
+        with contextlib.suppress(AI_NETWORK_ERRORS):
             _coach_intake_catchup(person, prof, coach_question, user_text)
     return created
 
 
 def _coach_run_turn_inner(person, prof, today, user_text):
     """One client turn: replay recent history + this message, let the model use
-    tools, persist every visible message and card. Returns new messages."""
-    history = _coach_history_for_model(_coach_messages(person, COACH_HISTORY_FOR_MODEL))
+    tools, persist user + assistant messages once the AI responds. Keeping the
+    user message deferred prevents duplicate orphan bubbles if the AI times out
+    or fails, and the wall-clock budget keeps one request well under browser
+    fetch timeouts."""
+    raw_recent = _coach_messages(person, COACH_HISTORY_FOR_MODEL)
+    history = _coach_history_for_model(raw_recent)
     nudge = user_text or (
         "(The client just opened the coach for the first time. Introduce yourself and start the intake.)"
         if not history
         else "(The client is back. Pick up where you left off.)"
     )
     if history and history[-1]["role"] == "user":
-        history[-1]["content"] += "\n\n" + nudge
+        if user_text and history[-1]["content"].strip().endswith(user_text.strip()):
+            pass  # Avoid duplicating an already-saved orphan message from an older version
+        else:
+            history[-1]["content"] += "\n\n" + nudge
     else:
         history.append({"role": "user", "content": nudge})
     # Ollama wants alternating turns to start with a user message.
@@ -3055,26 +3349,54 @@ def _coach_run_turn_inner(person, prof, today, user_text):
     created = []
     repeat_retried = False
     tools_called = []
-    if user_text:
-        created.append(_coach_add_message(person, "user", user_text))
+    user_saved = False
 
-    for _ in range(6):
-        tools = COACH_INTAKE_TOOLS if prof["status"] == "intake" else COACH_ACTIVE_TOOLS
+    def ensure_user_saved():
+        nonlocal user_saved
+        if user_saved or not user_text:
+            return
+        # Don't duplicate if the very last DB message is already this exact user text
+        if (
+            raw_recent
+            and raw_recent[-1]["role"] == "user"
+            and raw_recent[-1]["kind"] == "chat"
+            and (raw_recent[-1]["text"] or "").strip() == user_text.strip()
+        ):
+            user_saved = True
+            return
+        created.append(_coach_add_message(person, "user", user_text))
+        user_saved = True
+
+    deadline = time.monotonic() + 150.0  # Well below browser fetch ~300s cutoff
+    for _ in range(4):
+        remaining = deadline - time.monotonic()
+        if remaining < 12:
+            break
+        mode = _coach_mode(person, prof)
+        if prof["status"] == "intake":
+            tools = COACH_INTAKE_TOOLS
+        elif mode == "fitness":
+            tools = COACH_FITNESS_ACTIVE_TOOLS
+        else:
+            tools = COACH_ACTIVE_TOOLS
         system = _coach_system_prompt(person, prof, today)
-        resp = _coach_chat(messages, system=system, tools=tools, timeout=180)
-        content = resp.get("content", [])
-        text = "\n".join(b["text"] for b in content if b.get("type") == "text").strip()
+        resp = _coach_chat(
+            messages, system=system, tools=tools, timeout=min(110, max(15, int(remaining)))
+        )
+        content = resp.get("content") or []
+        text = "\n".join(
+            str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text"
+        ).strip()
         text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
-        tool_uses = [b for b in content if b.get("type") == "tool_use"]
+        tool_uses = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"]
         if not tool_uses:
-            # Repeat guard: small models can answer "I'm at the grocery store with 30 minutes"
-            # with its previous suggestion word for word. One retry, told so.
             prev_texts = [h["content"] for h in history if h["role"] == "assistant"][
                 -2:
             ]
             if (
                 text
                 and not repeat_retried
+                and (deadline - time.monotonic()) > 25
                 and any(
                     difflib.SequenceMatcher(None, text.lower(), p.lower()).ratio() > 0.6
                     for p in prev_texts
@@ -3109,6 +3431,7 @@ def _coach_run_turn_inner(person, prof, today, user_text):
                     prof["profile"]["notes"] + [f"{today}: {user_text[:300]}"]
                 )[-40:]
                 _coach_save(person, prof["status"], prof["profile"])
+            ensure_user_saved()
             created.append(
                 _coach_add_message(
                     person,
@@ -3117,55 +3440,97 @@ def _coach_run_turn_inner(person, prof, today, user_text):
                 )
             )
             return created
+        ensure_user_saved()
         tools_called.extend(tu.get("name") for tu in tool_uses)
         messages.append({"role": "assistant", "content": content})
         results = []
         for tu in tool_uses:
-            name, inp = tu.get("name"), tu.get("input") or {}
+            name = tu.get("name")
+            inp = tu.get("input") if isinstance(tu.get("input"), dict) else {}
             result = "ok"
-            if name == "record_intake":
+            if name == "switch_coach_mode":
+                new_mode = str(inp.get("mode") or "").strip().lower()
+                focus = str(inp.get("focus") or "").strip()[:200]
+                if new_mode in ("fitness", "nutrition"):
+                    prof["profile"]["mode"] = new_mode
+                    if focus:
+                        prof["profile"]["answers"]["fitness_goal"] = focus
+                        if focus not in prof["profile"]["notes"]:
+                            prof["profile"]["notes"] = (
+                                prof["profile"]["notes"] + [f"{today}: Focus: {focus}"]
+                            )[-40:]
+                    _coach_save(person, prof["status"], prof["profile"])
+                    result = (
+                        f"Switched to {new_mode} coach mode."
+                        + (
+                            " No food or calorie intake needed — ask only about their workout goals, "
+                            "equipment, schedule, and any injuries/limits (or jump right into proposing a plan)."
+                            if new_mode == "fitness"
+                            else ""
+                        )
+                    )
+                else:
+                    result = "Mode must be 'fitness' or 'nutrition'."
+            elif name == "record_intake":
                 result = _coach_apply_record(person, prof, inp)
             elif name == "finish_intake":
                 p = prof["profile"]
-                left = [k for k in INTAKE_TOPIC_KEYS if not p["answers"].get(k)]
-                if not p.get("sex"):
-                    left.append("sex")
-                if not p.get("goal_weight_lb"):
-                    left.append("goal weight")
-                if left:
-                    result = f"Not finished yet -- still need: {', '.join(left)}. Ask about those first."
-                else:
-                    p["client_summary"] = (inp.get("client_summary") or "").strip()[
-                        :1200
-                    ]
-                    p["focus_areas"] = [
-                        str(f).strip()[:200] for f in (inp.get("focus_areas") or [])
-                    ][:3]
-                    p["pace"] = (
-                        inp.get("pace")
-                        if inp.get("pace") in ("gentle", "steady", "aggressive")
-                        else "steady"
-                    )
-                    targets, err = _coach_compute_targets(person, prof)
+                cur_mode = _coach_mode(person, prof)
+                if cur_mode == "fitness":
+                    p["client_summary"] = str(inp.get("client_summary") or "").strip()[:1200]
+                    raw_fa = inp.get("focus_areas")
+                    if isinstance(raw_fa, list):
+                        p["focus_areas"] = [str(f).strip()[:200] for f in raw_fa if str(f).strip()][:3]
                     prof["status"] = "active"
                     prof["completed_date"] = today
                     _coach_save(person, "active", p, completed=today)
-                    if targets:
-                        created.append(
-                            _coach_add_message(
-                                person, "assistant", text, "targets", targets
-                            )
-                        )
-                        text = ""
-                        result = (
-                            "Intake complete. The app calculated targets and is showing them to the client "
-                            "with an Apply button. In one or two sentences, tell them to look them over and "
-                            "tap Apply if they look right, and say what you'll work on first. Don't repeat the numbers."
-                        )
+                    result = (
+                        "Fitness intake complete — no calorie math needed! Welcome them to active workout "
+                        "coaching and offer to build their first weekly workout plan right now."
+                    )
+                else:
+                    left = [k for k in INTAKE_TOPIC_KEYS if not p["answers"].get(k)]
+                    if not p.get("sex"):
+                        left.append("sex")
+                    if not p.get("goal_weight_lb"):
+                        left.append("goal weight")
+                    if left:
+                        result = f"Not finished yet -- still need: {', '.join(left)}. Ask about those first."
                     else:
-                        result = f"Intake complete, but targets couldn't be calculated ({err}). Tell them what's missing."
+                        p["client_summary"] = str(inp.get("client_summary") or "").strip()[
+                            :1200
+                        ]
+                        raw_fa = inp.get("focus_areas")
+                        p["focus_areas"] = (
+                            [str(f).strip()[:200] for f in raw_fa][:3]
+                            if isinstance(raw_fa, list)
+                            else []
+                        )
+                        p["pace"] = (
+                            inp.get("pace")
+                            if inp.get("pace") in ("gentle", "steady", "aggressive")
+                            else "steady"
+                        )
+                        targets, err = _coach_compute_targets(person, prof)
+                        prof["status"] = "active"
+                        prof["completed_date"] = today
+                        _coach_save(person, "active", p, completed=today)
+                        if targets:
+                            created.append(
+                                _coach_add_message(
+                                    person, "assistant", text, "targets", targets
+                                )
+                            )
+                            text = ""
+                            result = (
+                                "Intake complete. The app calculated targets and is showing them to the client "
+                                "with an Apply button. In one or two sentences, tell them to look them over and "
+                                "tap Apply if they look right, and say what you'll work on first. Don't repeat the numbers."
+                            )
+                        else:
+                            result = f"Intake complete, but targets couldn't be calculated ({err}). Tell them what's missing."
             elif name == "remember":
-                note = (inp.get("note") or "").strip()[:300]
+                note = str(inp.get("note") or "").strip()[:300]
                 if note:
                     prof["profile"]["notes"] = (
                         prof["profile"]["notes"] + [f"{today}: {note}"]
@@ -3178,8 +3543,45 @@ def _coach_run_turn_inner(person, prof, today, user_text):
                 result = _coach_food_log_text(
                     person, inp.get("start_date", today), inp.get("end_date", today)
                 )
+            elif name == "propose_workout_plan":
+                raw_days = inp.get("days") if isinstance(inp.get("days"), list) else []
+                title = str(inp.get("title") or "Custom Workout Plan").strip()[:100]
+                base_dt = datetime.date.fromisoformat(today)
+                built_days = []
+                for d_item in raw_days[:7]:
+                    if not isinstance(d_item, dict):
+                        continue
+                    offset = int(num(d_item.get("day_offset"), 0))
+                    offset = max(0, min(offset, 13))
+                    iso_d = (base_dt + datetime.timedelta(days=offset)).isoformat()
+                    raw_exs = d_item.get("exercises") if isinstance(d_item.get("exercises"), list) else []
+                    exs = []
+                    for ex in raw_exs[:10]:
+                        if not isinstance(ex, dict):
+                            continue
+                        act = str(ex.get("activity") or "").strip()[:140]
+                        dur = int(round(num(ex.get("duration_min"), 5)))
+                        if act and dur > 0:
+                            exs.append({"activity": act, "duration_min": max(1, min(dur, 180))})
+                    if exs:
+                        built_days.append({"date": iso_d, "exercises": exs})
+                if built_days:
+                    payload = {"status": "pending", "title": title, "days": built_days}
+                    mid = _coach_add_message(
+                        person, "assistant", text, "workout_plan", payload
+                    )
+                    created.append(mid)
+                    text = ""
+                    total_ex = sum(len(d["exercises"]) for d in built_days)
+                    result = (
+                        f"Workout plan card '{title}' shown ({len(built_days)} day(s), {total_ex} exercises). "
+                        "Nothing is scheduled yet — ask the client to look it over and tap 'Add to Workout Calendar' "
+                        "so it appears in their Workout tab and Visual Guide."
+                    )
+                else:
+                    result = "No valid exercises in plan — include at least one day with exercises and duration_min."
             elif name == "log_exercise":
-                raw_items = inp.get("items") or []
+                raw_items = inp.get("items") if isinstance(inp.get("items"), list) else []
                 date = (
                     inp.get("date")
                     if re.match(r"^\d{4}-\d{2}-\d{2}$", str(inp.get("date") or ""))
@@ -3192,7 +3594,7 @@ def _coach_run_turn_inner(person, prof, today, user_text):
                 for it in raw_items:
                     if not isinstance(it, dict):
                         continue
-                    act = (it.get("activity") or "").strip()
+                    act = str(it.get("activity") or "").strip()
                     dur = num(it.get("duration_min"), 0)
                     if not act or dur <= 0:
                         continue
@@ -3218,7 +3620,7 @@ def _coach_run_turn_inner(person, prof, today, user_text):
                 else:
                     result = "No valid exercises found to log -- ask for the activity and minutes."
             elif name == "log_food":
-                desc = (inp.get("description") or "").strip()
+                desc = str(inp.get("description") or "").strip()
                 meal = inp.get("meal") if inp.get("meal") in MEALS else "snack"
                 date = (
                     inp.get("date")
@@ -3256,11 +3658,10 @@ def _coach_run_turn_inner(person, prof, today, user_text):
             )
         if text:
             created.append(_coach_add_message(person, "assistant", text))
-            # It already said its piece and only filed notes -- another model
-            # round would just repeat itself (and costs ~10-30s on CPU).
             if all(tu.get("name") in ("record_intake", "remember") for tu in tool_uses):
                 return created
         messages.append({"role": "user", "content": results})
+    ensure_user_saved()
     created.append(
         _coach_add_message(
             person,
@@ -3405,12 +3806,15 @@ class CoachHandlers:
             return self._error("invalid person")
         prof = _coach_load(person)
         p = prof["profile"] if prof else {"answers": {}, "notes": []}
+        mode = _coach_mode(person, prof)
+        topic_keys = [k for k, _ in _coach_topics_for_mode(mode)]
         self._json(
             {
                 "status": prof["status"] if prof else "new",
+                "mode": mode,
                 "ai_configured": bool(OLLAMA_URL or (ANTHROPIC_API_KEY and COACH_MODEL)),
-                "intake_done": [k for k in INTAKE_TOPIC_KEYS if p["answers"].get(k)],
-                "intake_total": len(INTAKE_TOPIC_KEYS),
+                "intake_done": [k for k in topic_keys if p["answers"].get(k)],
+                "intake_total": len(topic_keys),
                 "summary": p.get("client_summary"),
                 "focus_areas": p.get("focus_areas") or [],
                 "messages": _coach_messages(person),
@@ -3427,7 +3831,8 @@ class CoachHandlers:
             return self._error("AI isn't configured on this server yet — open Setup Wizard to connect Ollama or Claude.", 501)
         prof = _coach_load(person)
         if not prof:
-            _coach_save(person, "intake", {"answers": {}, "notes": []}, started=today)
+            init_mode = _coach_mode(person, None)
+            _coach_save(person, "intake", {"answers": {}, "notes": [], "mode": init_mode}, started=today)
             prof = _coach_load(person)
         elif prof["status"] == "new":
             _coach_save(person, "intake", prof["profile"], started=today)
@@ -3442,10 +3847,77 @@ class CoachHandlers:
                 int(hour) if isinstance(hour, (int, float)) else None,
             )
         except urllib.error.HTTPError as e:
-            return self._error(f"local AI error: {e.read().decode()[:300]}", 502)
-        except (urllib.error.URLError, TimeoutError) as e:
-            return self._error(f"Couldn't reach the local AI (is Ollama running?): {e}", 502)
+            detail = ""
+            if getattr(e, "fp", None) is not None:
+                with contextlib.suppress(Exception):
+                    detail = e.read().decode("utf-8", errors="replace")[:300]
+            msg = detail or str(e)
+            _log_error(f"coach_chat HTTPError ({person}): {msg}")
+            return self._error(f"AI model error: {msg}", 502)
+        except AI_NETWORK_ERRORS as e:
+            _log_error(f"coach_chat AI error ({person})", e)
+            return self._error(
+                f"Couldn't get a reply from your AI (is Ollama running and the model loaded?): {e}",
+                502,
+            )
         self.h_get_coach({"person": [person]})
+
+    def h_post_coach_mode(self, body):
+        person = self._coach_person(body)
+        mode = str(body.get("mode") or "").strip().lower()
+        skip_intake = bool(body.get("skip_intake"))
+        today = body.get("client_date") or datetime.date.today().isoformat()
+        if not person or mode not in ("fitness", "nutrition"):
+            return self._error("invalid payload")
+        prof = _coach_load(person)
+        p = prof["profile"] if prof else {"answers": {}, "notes": []}
+        p["mode"] = mode
+        status = prof["status"] if prof else "intake"
+        if skip_intake:
+            status = "active"
+            _coach_save(person, status, p, completed=today)
+        else:
+            _coach_save(person, status, p, started=today)
+        self.h_get_coach({"person": [person]})
+
+    def h_post_coach_apply_workout_plan(self, body):
+        person = self._coach_person(body)
+        mid = int(num(body.get("message_id"), 0))
+        card = self._coach_card(person, mid, "workout_plan") if person else None
+        if not card:
+            return self._error("card not found", 404)
+        if card.get("status") == "applied":
+            return self._error("already added")
+        goals = _coach_goals(person)
+        start_time = _workout_start_time(goals)
+        replace_days = bool(body.get("replace_days"))
+        include_days = body.get("include_days")
+        added = 0
+        conn = get_db()
+        for idx, day in enumerate(card.get("days") or []):
+            if include_days is not None and idx not in include_days:
+                continue
+            iso_d = day.get("date")
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(iso_d or "")):
+                continue
+            if replace_days:
+                conn.execute(
+                    "DELETE FROM planned_exercises WHERE person=? AND date=?",
+                    (person, iso_d),
+                )
+            segs = _schedule_day_segments(day.get("exercises") or [], start_time)
+            for seg in segs:
+                conn.execute(
+                    "INSERT INTO planned_exercises(person, date, time, activity, duration_min, notes) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (person, iso_d, seg["time"], seg["activity"], seg["duration_min"], card.get("title")),
+                )
+                added += 1
+        conn.commit()
+        conn.close()
+        card["status"] = "applied"
+        self._coach_set_card(person, mid, card)
+        self._json({"ok": True, "added": added})
 
     def _coach_card(self, person, message_id, kind):
         conn = get_db()
@@ -3605,7 +4077,7 @@ class CoachHandlers:
         if (
             not row
             or not row["payload"]
-            or row["kind"] not in ("log_proposal", "exercise_proposal", "targets")
+            or row["kind"] not in ("log_proposal", "exercise_proposal", "targets", "workout_plan")
         ):
             return self._error("card not found", 404)
         card = json.loads(row["payload"])
@@ -3620,7 +4092,8 @@ class CoachHandlers:
             return self._error("invalid person")
         prof = _coach_load(person)
         notes = prof["profile"]["notes"] if prof else []
-        _coach_save(person, "intake", {"answers": {}, "notes": notes})
+        mode = _coach_mode(person, prof)
+        _coach_save(person, "intake", {"answers": {}, "notes": notes, "mode": mode})
         _coach_add_message(
             person, "user", "(I'd like to redo my intake from the start.)"
         )
@@ -4006,6 +4479,10 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
     def _error(self, msg, status=400):
         self._json({"error": msg}, status)
 
+    def _safe_error(self, msg, status=500):
+        with contextlib.suppress(Exception):
+            self._error(msg, status)
+
     def _file(self, path, content_type):
         try:
             with open(path, "rb") as f:
@@ -4027,6 +4504,15 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
 
     # ---------- routing ----------
     def do_GET(self):
+        try:
+            self._dispatch_GET()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception as exc:
+            _log_error(f"GET {self.path}", exc)
+            self._safe_error(f"Server error: {type(exc).__name__}: {exc}", 500)
+
+    def _dispatch_GET(self):
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
         path = parsed.path
@@ -4137,6 +4623,15 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self.end_headers()
 
     def do_POST(self):
+        try:
+            self._dispatch_POST()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception as exc:
+            _log_error(f"POST {self.path}", exc)
+            self._safe_error(f"Server error: {type(exc).__name__}: {exc}", 500)
+
+    def _dispatch_POST(self):
         parsed = urlparse(self.path)
         path = parsed.path
         try:
@@ -4201,12 +4696,18 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self.h_post_coach_log_exercise(body)
         elif path == "/api/coach/apply-targets":
             self.h_post_coach_apply_targets(body)
+        elif path == "/api/coach/apply-workout-plan":
+            self.h_post_coach_apply_workout_plan(body)
+        elif path == "/api/coach/mode":
+            self.h_post_coach_mode(body)
         elif path == "/api/coach/dismiss":
             self.h_post_coach_dismiss(body)
         elif path == "/api/coach/reset":
             self.h_post_coach_reset(body)
         elif path == "/api/coach/checkin":
             self.h_post_coach_checkin(body)
+        elif path == "/api/reminder/test":
+            self.h_post_reminder_test(body)
         elif path == "/api/plan/chat":
             self.h_post_plan_chat(body)
         elif path == "/api/parse-meal-text":
@@ -4232,6 +4733,15 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self.end_headers()
 
     def do_PUT(self):
+        try:
+            self._dispatch_PUT()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception as exc:
+            _log_error(f"PUT {self.path}", exc)
+            self._safe_error(f"Server error: {type(exc).__name__}: {exc}", 500)
+
+    def _dispatch_PUT(self):
         parsed = urlparse(self.path)
         path = parsed.path
         try:
@@ -4254,6 +4764,15 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self.end_headers()
 
     def do_DELETE(self):
+        try:
+            self._dispatch_DELETE()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception as exc:
+            _log_error(f"DELETE {self.path}", exc)
+            self._safe_error(f"Server error: {type(exc).__name__}: {exc}", 500)
+
+    def _dispatch_DELETE(self):
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
         path = parsed.path
@@ -4575,11 +5094,22 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             profile["answers"]["basics"] = ", ".join(basics_parts) + "."
 
         goal_mode = prefs.get("goal_mode") or "maintain"
+        tr = prefs.get("track") if isinstance(prefs.get("track"), dict) else {}
+        if tr.get("food") is False:
+            profile["mode"] = "fitness"
+        wfocus = str(prefs.get("workout_focus") or "").strip()
+        if wfocus and not profile["answers"].get("fitness_goal"):
+            profile["answers"]["fitness_goal"] = f"Primary focus: {wfocus}."
+        if merged.get("equipment") and not profile["answers"].get("equipment"):
+            profile["answers"]["equipment"] = f"Equipment: {merged['equipment']}."
+
         goal_parts = []
         if goal_mode == "lose":
             goal_parts.append("Main goal: lose weight steadily")
         elif goal_mode == "gain":
             goal_parts.append("Main goal: build strength / gain weight")
+        elif goal_mode == "fitness":
+            goal_parts.append("Main goal: workout consistency and core/strength fitness")
         else:
             goal_parts.append("Main goal: maintain weight and eat better")
         if goal_wt and goal_wt > 0:
@@ -4589,6 +5119,13 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
 
         _coach_save(person, status, profile)
         self._json({"ok": True, "person": person})
+
+    def h_post_reminder_test(self, body):
+        person = safe_name(body.get("person", "")) or "there"
+        title = "Lifeline Workout Reminder"
+        msg = f"Hey {displayname(person)} — reminders are working! Open http://localhost:{PORT} when it's time to train."
+        ok, detail = _send_desktop_notification(title, msg)
+        self._json({"ok": ok, "detail": detail})
 
     # ---------- people ----------
     def h_get_people(self):
@@ -6068,10 +6605,14 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         try:
             suggested = _claude_generate_workout_plan(stats_text)
         except urllib.error.HTTPError as e:
-            return self._error(
-                f"workout coach API error: {e.read().decode()[:300]}", 502
-            )
-        except (urllib.error.URLError, TimeoutError) as e:
+            detail = ""
+            if getattr(e, "fp", None) is not None:
+                with contextlib.suppress(Exception):
+                    detail = e.read().decode("utf-8", errors="replace")[:300]
+            _log_error(f"generate_week HTTPError ({person}): {detail or e}")
+            return self._error(f"workout coach API error: {detail or e}", 502)
+        except AI_NETWORK_ERRORS as e:
+            _log_error(f"generate_week AI error ({person})", e)
             return self._error(f"could not reach the workout coach: {e}", 502)
 
         start_time = _workout_start_time(goals)
@@ -7543,10 +8084,116 @@ def _normalize_off(product, barcode):
     }
 
 
+def _send_desktop_notification(title, body):
+    """Best-effort local desktop notification (Windows toast or Linux notify-send).
+    Never raises; returns (ok, detail)."""
+    title_s = str(title or "Lifeline")[:120]
+    body_s = str(body or "")[:300]
+    if os.name == "nt":
+        t_esc = title_s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "''")
+        b_esc = body_s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "''")
+        ps = (
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null;"
+            "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null;"
+            f"$xml = New-Object Windows.Data.Xml.Dom.XmlDocument;"
+            f"$xml.LoadXml('<toast><visual><binding template=\"ToastText02\"><text id=\"1\">{t_esc}</text><text id=\"2\">{b_esc}</text></binding></visual></toast>');"
+            "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml);"
+            "$notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe');"
+            "$notifier.Show($toast);"
+        )
+        try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            subprocess.run(
+                ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                timeout=10,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=flags,
+            )
+            return True, "Windows notification sent."
+        except Exception as exc:
+            _log_error("desktop notification failed (Windows)", exc)
+            return False, f"Windows toast unavailable ({exc}); browser reminders still work."
+    if shutil.which("notify-send"):
+        try:
+            subprocess.run(
+                ["notify-send", title_s, body_s],
+                timeout=5,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True, "Desktop notification sent."
+        except Exception as exc:
+            _log_error("desktop notification failed (notify-send)", exc)
+            return False, str(exc)
+    return False, "Desktop notification helper not found on this host (browser reminders still work)."
+
+
+_REMINDER_SENT: dict[tuple[str, str], bool] = {}
+
+
+def _reminder_loop():
+    """Background daemon that sends optional local desktop workout reminders
+    once per day at each person's chosen time when they haven't logged a workout."""
+    while True:
+        time.sleep(60)
+        try:
+            now = datetime.datetime.now()
+            today_iso = now.date().isoformat()
+            cur_min = now.hour * 60 + now.minute
+            wd = now.weekday()  # 0=Mon..6=Sun
+            conn = get_db()
+            rows = conn.execute("SELECT person, prefs_json FROM person_prefs").fetchall()
+            for r in rows:
+                person = r["person"]
+                if _REMINDER_SENT.get((person, today_iso)):
+                    continue
+                try:
+                    prefs = json.loads(r["prefs_json"] or "{}")
+                except (json.JSONDecodeError, TypeError):
+                    continue
+                rem = prefs.get("reminder") if isinstance(prefs, dict) else None
+                if not isinstance(rem, dict) or not rem.get("enabled") or not rem.get("native_desktop", True):
+                    continue
+                days = rem.get("days")
+                if isinstance(days, list) and days and wd not in days:
+                    continue
+                tstr = str(rem.get("time") or "18:00")
+                m = re.match(r"^(\d{1,2}):(\d{2})$", tstr)
+                if not m:
+                    continue
+                target_min = int(m.group(1)) * 60 + int(m.group(2))
+                if not (target_min <= cur_min <= target_min + 3):
+                    continue
+                done = conn.execute(
+                    "SELECT 1 FROM exercise_entries WHERE person=? AND date=? LIMIT 1",
+                    (person, today_iso),
+                ).fetchone()
+                if done:
+                    _REMINDER_SENT[(person, today_iso)] = True
+                    continue
+                planned = conn.execute(
+                    "SELECT activity FROM planned_exercises WHERE person=? AND date=? ORDER BY time, id LIMIT 3",
+                    (person, today_iso),
+                ).fetchall()
+                preview = ", ".join(p["activity"] for p in planned) if planned else "Your workout is ready"
+                _send_desktop_notification(
+                    f"Time for your workout, {displayname(person)}!",
+                    f"{preview} — open http://localhost:{PORT}",
+                )
+                _REMINDER_SENT[(person, today_iso)] = True
+            conn.close()
+        except Exception as exc:
+            _log_error("reminder_loop error", exc)
+
+
 if __name__ == "__main__":
     os.makedirs(DATA_DIR, exist_ok=True)
     _apply_runtime_settings()
     init_db()
+    threading.Thread(target=_reminder_loop, daemon=True).start()
     httpd = ThreadingHTTPServer((HOST, PORT), Handler)
     if os.path.exists(TLS_CERT) and os.path.exists(TLS_KEY):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
