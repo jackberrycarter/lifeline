@@ -1,0 +1,61 @@
+# What's New in Lifeline (Release Notes & AI Handoff)
+
+> **For AI Assistants (Claude, Gemini, Codex, etc.):**
+> If the user asks *"what changed in Lifeline?"* or *"update Lifeline and tell me what's new"*, read this file first!
+> - **How to summarize for the user:** Give a short, plain-English rundown of the newest releases below (start from the top, stopping at the version the user already had — check their local `version.json` before updating if you want the exact delta).
+> - **How to update safely:** Re-running the Windows/Linux installer or clicking **↻ Updates → Update now** in the app updates code and assets while leaving the user's `data/` folder (`tracker.db`, `settings.json`, `photos/`) completely untouched. No manual database migrations are needed — `server.py` runs additive `CREATE TABLE IF NOT EXISTS` and `add_column_if_missing` checks automatically on startup.
+> - **Architecture reminder:** Pure Python stdlib backend (`server.py` + `workout_guide.py`), single SQLite database (`data/tracker.db`), vanilla HTML/CSS/JS frontend (`static/index.html`, `static/workout-guide.js`, `static/workout-guide.css`), zero external pip/npm/CDN dependencies.
+
+---
+
+## `2026.12.26.3` — Sunday–Saturday Weeks, Smarter Workout Coach & HD Exercise Art (Batch 1)
+
+### Plain-English Highlights
+- **Weeks now start on Sunday (Sun–Sat):** Every weekly view across Lifeline — Home routine, Workout calendar, Visual Workout Guide, Meal Plan calendar, Week nutrition overview, multi-day food pickers, and the Personal Records "Biggest workout week" tile — now runs **Sunday through Saturday** instead of Monday through Sunday.
+- **Smarter weekly workout scaling:** When generating next week's workouts (`Generate this week`), the AI workout coach now sees your **exact day-by-day logged workouts from the last 7 days**, your **daily hydration average**, and **notes on blood pressure readings** (for example, a reading tagged "after workout" won't be mistaken for a resting BP spike).
+- **First 11 high-resolution remastered exercise illustrations:** Upgraded 11 of the low-resolution poster-cropped stretches and warm-ups (Overhead Side Reach, Cat-Cow, Seated Hamstring, Doorway Chest, Butterfly, Child's Pose for both Stretch & Yoga, Knee-to-Chest, Kneeling Hip Flexor, Bodyweight Squat warm-up, and Arm Circles warm-up) to razor-sharp high-res WebPs so they stay crisp in the full-screen zoom viewer. *(More remastered & future-progression illustrations are coming in the next batch.)*
+
+### Technical Details (For AI Assistants)
+- **Files changed:** `server.py`, `workout_guide.py`, `static/index.html`, `static/workout-guide.js`, `static/exercises/*.webp` (11 files), `version.json`.
+- **Week-start math:** Added `_sunday_week_start(d)` in `server.py` (`d - timedelta(days=(d.weekday() + 1) % 7)`), updated `WORKOUT_DAYS` to `SUNDAY..SATURDAY`, updated `workout_guide.py:build_week_payload()` to anchor on Sunday, updated `h_get_records()` and `h_get_workout_suggestion()`, and updated `weekDatesFor()` + all day-chip pickers/headers in `static/index.html`.
+- **Backward compatibility for standing meals:** The database table `standing_meals.weekdays` still stores Python weekday integers (`0=Mon .. 6=Sun`), so **existing recurring meals require zero migration**. The frontend maps Sun-first day-chip indices to Python weekdays via `(i + 6) % 7` on save and sorts display chips Sunday-first.
+- **`POST /api/planned-exercise/generate-week`:** Now accepts optional `client_date` (prevents UTC evening rollover in containers/servers) and optional `replace: true` (defaults to `false`, preserving idempotent non-destructive behavior). Generated days are now matched to target dates by weekday name (`strftime("%A")`) rather than positional index.
+- **Image cache-busting:** Added `WG_IMG_VER = '20261226-hd1'` query parameter in `static/workout-guide.js` so browsers bypass the 24-hour `Cache-Control` header and immediately load newly upgraded illustrations.
+- **Note for automated weekly workout rollovers:** If you run a scheduled task/cron calling `/api/planned-exercise/generate-week`, schedule it for **Saturday evening** targeting the upcoming Sunday–Saturday range (`start` = next Sunday, `end` = `start + 6 days`, `client_date` = today).
+
+---
+
+## `2026.12.26.2` — Full-Screen Workout Viewer & Image Reliability
+
+### Plain-English Highlights
+- **Click-to-zoom full-screen workout viewer:** Click any exercise or stretch illustration in the **Visual Guide** to open a clean full-screen card showing the enlarged picture, form cues, set/side checkoffs, and synced countdown timer.
+- **Keyboard shortcuts in full-screen view:** Use `←` / `→` arrow keys to step smoothly through the entire day's stretches and exercises in order, `Space` to start/pause the timer, and `Esc` to close.
+- **Reliable image loading:** Removed lazy-loading hiccups and added automatic retry + browser caching so illustrations at the bottom of long sessions never appear blank.
+- **New exercise illustration:** Added **Kettlebell Upright Rows** illustration and card matcher.
+
+### Technical Details (For AI Assistants)
+- **Files changed:** `server.py` (`Cache-Control: public, max-age=86400`, `request_queue_size = 64`), `workout_guide.py` (upright row matcher), `static/workout-guide.js` (`#wgLightbox`, ordered `wgLbItems` playlist, image `onerror` retry), `static/workout-guide.css`, `static/exercises/kb_upright_row.webp`.
+
+---
+
+## `2026.12.26.1` — Deep Guided Stretching & Meal Plan Daily Totals
+
+### Plain-English Highlights
+- **Step-by-step guided Warm-Up & Cooldown routines:** Instead of a single generic "Warm-up stretch" or "Cooldown stretch" box, the Visual Guide now expands them into individual illustrated moves (6 warm-up moves, 5 cooldown stretches) with exact hold times, how-to cues, left/right checkoffs, and 1-tap countdown timers.
+- **Meal Plan daily nutrition totals:** The weekly **Plan** calendar now shows per-meal calorie/protein labels plus a bottom **TOTAL** row across all 7 days comparing planned Calories, Protein, Carbs, Fat, and Sodium against daily goals (color-coded green/amber/red).
+- **16 new stretch & warm-up illustrations** added to `static/exercises/`.
+
+### Technical Details (For AI Assistants)
+- **Files changed:** `workout_guide.py` (substeps array on warm-up/cooldown/12-stretch cards), `static/workout-guide.js` & `static/workout-guide.css` (`.wg-card-wide` sub-card grid + per-substep checkoffs/timers), `static/index.html` (Meal Plan totals row + sodium on meal detail view).
+
+---
+
+## `2026.12.24`–`2026.12.25` — Visual Workout Guide, Week Nutrition Tab, Personal Records & Easy Installers
+
+### Plain-English Highlights
+- **Visual Workout Guide tab (`#guide`):** Illustrated exercise & yoga cards synced directly to your Workout calendar, audible countdown timer (3-2-1 beeps + chime), 4-in/6-out breathing pacer, and 1-tap logging straight to your exercise log.
+- **Week Nutrition Overview tab (`#week`):** All 7 days side-by-side with weekly totals, daily averages, clickable day cards, and a complete macro + micronutrient breakdown table.
+- **Personal Records board on Home:** Replaced static badges with live all-time records (Lowest Weight, Total Lost, Best Workout Streak, Best Food Streak, Best On-Target Calorie Run, Biggest Workout Week).
+- **Workout-Only mode & Core-focused split:** Users who only want fitness tracking can turn off food/calorie tabs in the Setup Wizard, and choosing a core focus adapts the AI workout coach and Visual Guide fallback split automatically.
+- **One-click in-app Updates (`↻ Updates`):** Check GitHub on demand and update/restart Lifeline right from the top bar without touching your database.
+- **Coach fixes:** Fixed Claude thinking-block signature mismatches in tool loops and increased AI timeouts/fallbacks to prevent Coach crashes.

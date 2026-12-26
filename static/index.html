@@ -1585,10 +1585,8 @@ let sleepRange = 'week';
 let currentGoals = null;
 let pickedFood = null; // {name, brand, serving_qty, serving_unit, calories, protein, carbs, fat, source}
 let scanControls = null;
-// Default to the upcoming Mon-Sun week, not the current one, when today is Sunday --
-// the Mon-Sun week "containing" a Sunday is the week that's basically already over,
-// which isn't what anyone means by "this week" when planning meals on Sunday night.
-let planWeekRefDate = (new Date().getDay() === 0) ? addDays(localDateStr(), 1) : localDateStr();
+// Weeks start on Sunday (Sun–Sat), so today is already in the active week even on Sunday.
+let planWeekRefDate = localDateStr();
 let planPickedFood = null;
 let planPreferredDate = null; // set by clicking an empty calendar cell; pre-selects that day when picking a food
 let mealWizStep = 0;
@@ -2075,7 +2073,7 @@ async function renderWorkoutSuggestion(force){
   }
   const today = localDateStr();
   const weekDates = weekDatesFor(today);
-  const dayNames = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+  const dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 
   if(!force){
     try{
@@ -2960,12 +2958,12 @@ document.getElementById('cfSaveBtn').addEventListener('click', async () => {
 
 // ---- pick + log a food ----
 function weekDatesFor(dateStr){
-  // Monday-start week containing dateStr
+  // Sunday-start week (Sun-Sat) containing dateStr
   const d = new Date(dateStr + 'T00:00:00');
-  const dow = (d.getDay() + 6) % 7; // 0=Mon
-  const monday = new Date(d); monday.setDate(d.getDate() - dow);
+  const dow = d.getDay(); // 0=Sun
+  const sunday = new Date(d); sunday.setDate(d.getDate() - dow);
   const out = [];
-  for(let i=0;i<7;i++){ const dd = new Date(monday); dd.setDate(monday.getDate()+i); out.push(localDateStr(dd)); }
+  for(let i=0;i<7;i++){ const dd = new Date(sunday); dd.setDate(sunday.getDate()+i); out.push(localDateStr(dd)); }
   return out;
 }
 
@@ -2973,7 +2971,7 @@ function pickFood(f){
   pickedFood = f;
   const wrap = document.getElementById('pickedFoodWrap');
   const weekDates = weekDatesFor(diaryDate.value);
-  const dayLabels = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+  const dayLabels = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
   wrap.innerHTML = `
     <div class="picked-food">
       <div><strong>${f.name}</strong>${f.brand?' <span class="meta">('+f.brand+')</span>':''}</div>
@@ -3044,7 +3042,7 @@ document.getElementById('workoutAddActivity').innerHTML = MET_TABLE.map(a=>`<opt
 async function renderWorkoutWeek(){
   if(!currentPerson) return;
   const weekDates = weekDatesFor(workoutWeekRefDate);
-  const shortDayLabels = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+  const shortDayLabels = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
   const today = localDateStr();
   document.getElementById('workoutWeekLabel').textContent = `${weekDates[0]} – ${weekDates[6]}`;
 
@@ -3173,7 +3171,7 @@ document.getElementById('workoutGenerateBtn').addEventListener('click', async ()
   btn.textContent = 'Generating…';
   try {
     const res = await api('/api/planned-exercise/generate-week', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
-      person: currentPerson, start: weekDates[0], end: weekDates[6],
+      person: currentPerson, start: weekDates[0], end: weekDates[6], client_date: localDateStr(),
     })});
     if(!res.created || res.created.length === 0) toast('Nothing to fill — every active day already has something planned or logged');
     else toast(`Added ${res.created.length} scheduled item${res.created.length>1?'s':''} to this week`);
@@ -3212,12 +3210,14 @@ document.getElementById('planSendShoppingBtn').addEventListener('click', async (
 });
 
 function formatStandingDays(wdList){
+  // Backend stores Python weekday indices (0=Mon .. 6=Sun); display in Sun-Sat order.
   const names = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
   if(!wdList || wdList.length === 0 || wdList.length === 7) return 'Every day';
   const sorted = [...new Set(wdList)].sort((a,b) => a-b);
   if(sorted.join(',') === '0,1,2,3,4') return 'Weekdays';
   if(sorted.join(',') === '5,6') return 'Weekends';
-  return sorted.map(i => names[i]).filter(Boolean).join(', ');
+  const sunFirst = [...sorted].sort((a,b) => ((a + 1) % 7) - ((b + 1) % 7));
+  return sunFirst.map(i => names[i]).filter(Boolean).join(', ');
 }
 
 async function renderStandingMealsCard(){
@@ -3272,7 +3272,7 @@ async function renderPlanWeek(){
   document.getElementById('mealDetailCard').classList.add('hidden');
   document.getElementById('planMainWrap').classList.remove('hidden');
   const weekDates = weekDatesFor(planWeekRefDate);
-  const dayLabels = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+  const dayLabels = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
   document.getElementById('planWeekLabel').textContent = `${weekDates[0]} – ${weekDates[6]}`;
 
   const [entries] = await Promise.all([
@@ -3283,7 +3283,7 @@ async function renderPlanWeek(){
   const g = currentGoals || {};
   const meals = ['breakfast','lunch','dinner','snack'];
   const mealLabels = {breakfast:'B', lunch:'L', dinner:'D', snack:'S'};
-  const shortDayLabels = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+  const shortDayLabels = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
   const today = localDateStr();
   const card = document.getElementById('planDaysCard');
 
@@ -3537,7 +3537,7 @@ function pickFoodForPlan(f){
   planPickedFood = f;
   const wrap = document.getElementById('planPickedFoodWrap');
   const weekDates = weekDatesFor(planWeekRefDate);
-  const dayLabels = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+  const dayLabels = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
   wrap.innerHTML = `
     <div class="picked-food">
       <div><strong>${f.name}</strong>${f.brand?' <span class="meta">('+f.brand+')</span>':''}</div>
@@ -3550,7 +3550,7 @@ function pickFoodForPlan(f){
       </div>
       <label style="margin-top:10px" id="planDaysLabel">Plan for day(s) this week</label>
       <div class="day-chips" id="planDayChips">
-        ${weekDates.map((d,i) => `<div class="day-chip ${d===planPreferredDate?'selected':''}" data-date="${d}" data-wd="${i}">${dayLabels[i]}</div>`).join('')}
+        ${weekDates.map((d,i) => `<div class="day-chip ${d===planPreferredDate?'selected':''}" data-date="${d}" data-wd="${(i+6)%7}">${dayLabels[i]}</div>`).join('')}
       </div>
       <label style="display:flex; align-items:center; gap:8px; margin-top:12px; cursor:pointer; font-size:0.95rem">
         <input type="checkbox" id="planMakePermanent" style="width:auto">
@@ -3784,7 +3784,7 @@ async function mealWizRenderSuggestions(card){
 function mealWizRenderSchedule(card){
   const f = mealWizData.picked;
   const weekDates = weekDatesFor(planWeekRefDate);
-  const dayLabels = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+  const dayLabels = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
   card.innerHTML = `
     <div class="wiz-step-label">Step 4 of 4</div>
     <div class="wiz-title">${esc(f.name)}${f.brand?' <span class="meta">('+esc(f.brand)+')</span>':''}</div>
@@ -6270,7 +6270,7 @@ async function renderWeekView(){
     });
   });
 
-  // 3. Full Mon-Sun nutrient breakdown table
+  // 3. Full Sun-Sat nutrient breakdown table
   tblSub.textContent = loggedDays > 0
     ? `Daily averages are across ${loggedDays} logged day${loggedDays===1?'':'s'} (click any day column to open it)`
     : 'No meals logged in this week yet (click any day column to log food)';

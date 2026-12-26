@@ -755,6 +755,9 @@
     await window.renderVisualGuide(wgWeekData ? wgWeekData.week_start : null);
   }
 
+  const WG_IMG_VER = '20261226-hd1';
+  const wgImgUrl = slug => `/exercises/${wgEsc(slug || 'warmup')}.webp?v=${WG_IMG_VER}`;
+
   function renderView() {
     if (!wgWeekData) return;
     const first = wgWeekData.days[0];
@@ -931,7 +934,7 @@
                   <span class="wg-badge wg-badge-calm wg-sub-badge">${wgEsc(sub.hold)}</span>
                 </div>
                 <div class="wg-subart wg-zoomable" data-wg-open-lb="${lbIdx}" title="Click for full-screen view (← → arrows to step through)">
-                  <img class="wg-subart-img" src="/exercises/${wgEsc(sub.icon || 'warmup')}.webp" alt="${wgEsc(sub.title)}">
+                  <img class="wg-subart-img" src="${wgImgUrl(sub.icon)}" alt="${wgEsc(sub.title)}">
                   <span class="wg-zoom-hint" aria-hidden="true">⤢</span>
                 </div>
                 <ul class="wg-subcues">${(sub.cues || []).map(x => `<li>${wgEsc(x)}</li>`).join('')}</ul>
@@ -980,7 +983,7 @@
 
       const artHtml = hasIcon
         ? (() => {
-            const imgHtml = `<img class="wg-art-img" src="/exercises/${wgEsc(c.icon)}.webp" alt="${wgEsc(c.title)}">`;
+            const imgHtml = `<img class="wg-art-img" src="${wgImgUrl(c.icon)}" alt="${wgEsc(c.title)}">`;
             const artContent = c.is_meditation
               ? `<div class="wg-art-img-frame wg-zoomable" data-wg-open-lb="${cardLbIdx}" title="Click for full-screen view (← → arrows to step through)">${imgHtml}<span class="wg-zoom-hint" aria-hidden="true">⤢</span></div>${pacerHtml}`
               : `${imgHtml}<span class="wg-zoom-hint" aria-hidden="true">⤢</span>`;
@@ -1226,7 +1229,7 @@
       : '';
 
     const lbArtHtml = item.icon
-      ? `<div class="wg-lb-art"><img class="wg-lb-img" src="/exercises/${wgEsc(item.icon)}.webp" alt="${wgEsc(item.title)}"></div>`
+      ? `<div class="wg-lb-art"><img class="wg-lb-img" src="${wgImgUrl(item.icon)}" alt="${wgEsc(item.title)}"></div>`
       : `<div class="wg-lb-art wg-art-textonly"><div class="wg-art-textonly-title" style="font-size:1.4rem;">${wgEsc(item.title)}</div><div class="wg-art-textonly-sub" style="font-size:1rem;">Custom exercise — follow the form cues and timer below</div></div>`;
 
     panel.innerHTML = `

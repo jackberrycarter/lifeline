@@ -1,10 +1,15 @@
 # Lifeline
 
-**[View Full-Screen Screenshot Gallery](https://jackberrycarter.github.io/lifeline/)**
+**[View Full-Screen Screenshot Gallery](https://jackberrycarter.github.io/lifeline/)** · **[What's New & AI Handoff Notes (`WHATS-NEW.md`)](WHATS-NEW.md)**
 
 A self-hosted nutrition, fitness, and health tracker — the kind of thing a
 $20/mo app sells you, except it's yours, it runs on hardware you already own,
 and it can use a local LLM instead of a paid API.
+
+> **Using an AI assistant to manage or update Lifeline?** Point it at
+> **[`WHATS-NEW.md`](WHATS-NEW.md)** — it has a plain-English summary for you
+> plus a structured technical changelog for your AI so it can brief you on
+> every new feature and update cleanly.
 
 *(Companion to [Cashline](https://github.com/jackberrycarter/cashline), a self-hosted personal budget tracker.)*
 
@@ -74,8 +79,9 @@ folder and are **never overwritten** during an update.
   again, and adds the new in-app **Updates** button and Start Menu updater.
 - **Docker Compose:** `git pull && docker compose up -d --build`
 - **With an AI coding assistant:** Just ask it to update Lifeline from
-  `https://github.com/jackberrycarter/lifeline` — re-running the installer on
-  an existing install is completely non-interactive.
+  `https://github.com/jackberrycarter/lifeline` and read `WHATS-NEW.md` to
+  explain what changed — re-running the installer on an existing install is
+  completely non-interactive.
 
 ---
 

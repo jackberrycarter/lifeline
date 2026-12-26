@@ -1231,8 +1231,8 @@ def build_week_payload(conn, person: str, start_param: str | None, client_date_p
     except Exception:
         pass
 
-    monday = ref - dt.timedelta(days=ref.weekday())
-    sunday = monday + dt.timedelta(days=6)
+    sunday = ref - dt.timedelta(days=(ref.weekday() + 1) % 7)
+    saturday = sunday + dt.timedelta(days=6)
 
     planned_map: dict[str, list[dict]] = {}
     logged_map: dict[str, list[dict]] = {}
@@ -1240,7 +1240,7 @@ def build_week_payload(conn, person: str, start_param: str | None, client_date_p
     for r in conn.execute(
         "SELECT id, date, time, activity, duration_min, notes FROM planned_exercises "
         "WHERE person=? AND date>=? AND date<=? ORDER BY date, time, id",
-        (person, monday.isoformat(), sunday.isoformat()),
+        (person, sunday.isoformat(), saturday.isoformat()),
     ).fetchall():
         d = dict(r)
         d["planned_id"] = d.pop("id")
@@ -1249,7 +1249,7 @@ def build_week_payload(conn, person: str, start_param: str | None, client_date_p
     for r in conn.execute(
         "SELECT id, date, activity, duration_min, calories_burned FROM exercise_entries "
         "WHERE person=? AND date>=? AND date<=? ORDER BY date, id",
-        (person, monday.isoformat(), sunday.isoformat()),
+        (person, sunday.isoformat(), saturday.isoformat()),
     ).fetchall():
         d = dict(r)
         d["logged"] = True
@@ -1258,7 +1258,7 @@ def build_week_payload(conn, person: str, start_param: str | None, client_date_p
 
     days = []
     for offset in range(7):
-        day_dt = monday + dt.timedelta(days=offset)
+        day_dt = sunday + dt.timedelta(days=offset)
         iso = day_dt.isoformat()
         wd = day_dt.weekday()
 
@@ -1311,9 +1311,9 @@ def build_week_payload(conn, person: str, start_param: str | None, client_date_p
     return {
         "person": person,
         "today": today.isoformat(),
-        "week_start": monday.isoformat(),
-        "week_end": sunday.isoformat(),
-        "prev_week": (monday - dt.timedelta(days=7)).isoformat(),
-        "next_week": (monday + dt.timedelta(days=7)).isoformat(),
+        "week_start": sunday.isoformat(),
+        "week_end": saturday.isoformat(),
+        "prev_week": (sunday - dt.timedelta(days=7)).isoformat(),
+        "next_week": (sunday + dt.timedelta(days=7)).isoformat(),
         "days": days,
     }

@@ -1115,14 +1115,19 @@ def _ollama_generate_synopsis(stats_text, timeout=90):
     return going_well, needs_attention
 
 
+def _sunday_week_start(d):
+    """Return the Sunday starting the Sun-Sat week containing date d."""
+    return d - datetime.timedelta(days=(d.weekday() + 1) % 7)
+
+
 WORKOUT_DAYS = [
+    "SUNDAY",
     "MONDAY",
     "TUESDAY",
     "WEDNESDAY",
     "THURSDAY",
     "FRIDAY",
     "SATURDAY",
-    "SUNDAY",
 ]
 
 BADGES = [
@@ -1189,13 +1194,16 @@ def _longest_streak(dates_set):
     return best, best_start.isoformat(), best_end.isoformat()
 
 
-def _build_coach_profile_text(person, goals):
+def _build_coach_profile_text(person, goals, today_str=None):
     """The 'see the whole person' profile for the workout coach -- not just
     recent exercise, but weight/BMI trend, BP, sleep, medication adherence,
     food-logging consistency, and a week-by-week exercise breakdown so a real
     coach-style call (progress the load, or don't) is actually possible."""
     conn = get_db()
-    today = datetime.date.today()
+    if today_str and re.match(r"^\d{4}-\d{2}-\d{2}$", str(today_str)):
+        today = datetime.date.fromisoformat(today_str)
+    else:
+        today = datetime.date.today()
     window_start = (today - datetime.timedelta(days=27)).isoformat()
 
     weight_rows = conn.execute(
@@ -1207,11 +1215,15 @@ def _build_coach_profile_text(person, goals):
         (person, window_start),
     ).fetchall()
     bp_rows = conn.execute(
-        "SELECT date, systolic, diastolic FROM bp_readings WHERE person=? AND date>=? ORDER BY date",
+        "SELECT date, systolic, diastolic, notes FROM bp_readings WHERE person=? AND date>=? ORDER BY date",
         (person, window_start),
     ).fetchall()
     sleep_rows = conn.execute(
         "SELECT duration_hours FROM sleep_entries WHERE person=? AND date>=?",
+        (person, window_start),
+    ).fetchall()
+    water_rows = conn.execute(
+        "SELECT date, oz FROM water_entries WHERE person=? AND date>=? AND oz>0",
         (person, window_start),
     ).fetchall()
     diary_rows = conn.execute(
@@ -1313,9 +1325,10 @@ def _build_coach_profile_text(person, goals):
 
     if bp_rows:
         latest = bp_rows[-1]
+        bp_note = f", note: {latest['notes'].strip()}" if (latest["notes"] or "").strip() else ""
         lines.append(
             f"Latest blood pressure: {latest['systolic']}/{latest['diastolic']} "
-            f"({_classify_bp(latest['systolic'], latest['diastolic'])}), "
+            f"({_classify_bp(latest['systolic'], latest['diastolic'])}{bp_note}), "
             f"{len(bp_rows)} reading(s) logged in the last 4 weeks"
         )
     else:
@@ -1325,6 +1338,14 @@ def _build_coach_profile_text(person, goals):
         avg_sleep = sum(r["duration_hours"] for r in sleep_rows) / len(sleep_rows)
         lines.append(
             f"Average sleep: {avg_sleep:.1f} hours/night across {len(sleep_rows)} night(s) logged"
+        )
+
+    if water_rows:
+        avg_water = sum(r["oz"] for r in water_rows) / len(water_rows)
+        w_goal = goals.get("water_oz") or 0
+        w_goal_note = f" (goal {w_goal:.0f} oz)" if w_goal else ""
+        lines.append(
+            f"Hydration: avg {avg_water:.0f} oz/day{w_goal_note} across {len(water_rows)} day(s) logged"
         )
 
     if med_count:
@@ -1352,18 +1373,24 @@ def _build_coach_profile_text(person, goals):
     if exercise_rows:
         weeks = {}
         week_days = {}
+        recent_cutoff = (today - datetime.timedelta(days=6)).isoformat()
+        recent_by_day = {}
         for r in exercise_rows:
             d_obj = datetime.date.fromisoformat(r["date"])
-            ws = (d_obj - datetime.timedelta(days=d_obj.weekday())).isoformat()
+            ws = _sunday_week_start(d_obj).isoformat()
             w = weeks.setdefault(ws, {})
             a = w.setdefault(r["activity"], {"count": 0, "total_min": 0})
             a["count"] += 1
             a["total_min"] += r["duration_min"] or 0
             week_days.setdefault(ws, set()).add(r["date"])
+            if r["date"] >= recent_cutoff:
+                recent_by_day.setdefault(r["date"], []).append(
+                    f"{r['activity']} ({int(round(r['duration_min'] or 0))}m)"
+                )
         skipped_by_week = {}
         for r in planned_past_rows:
             d_obj = datetime.date.fromisoformat(r["date"])
-            ws = (d_obj - datetime.timedelta(days=d_obj.weekday())).isoformat()
+            ws = _sunday_week_start(d_obj).isoformat()
             skipped_by_week.setdefault(ws, set()).add(r["date"])
         week_lines = []
         for week_start in sorted(weeks):
@@ -1375,13 +1402,18 @@ def _build_coach_profile_text(person, goals):
                 f"{name} x{a['count']} (avg {a['total_min'] / a['count']:.0f} min)"
                 for name, a in acts.items()
             )
-            week_lines.append(f"  Week of {week_start} [{adherence}]: {desc}")
+            week_lines.append(f"  Week of {week_start} (Sun-Sat) [{adherence}]: {desc}")
         lines.append(
-            "Exercise history, oldest to most recent week (use this exact completed log -- "
+            "Exercise history, oldest to most recent Sun-Sat week (use this exact completed log -- "
             "including any sets/reps/weights in the activity names -- to progressively scale "
             "next week up when workouts were completed, or hold steady if sessions were missed):"
         )
         lines.extend(week_lines)
+        if recent_by_day:
+            lines.append("Most recent 7-day completed log (exact dates):")
+            for d_iso in sorted(recent_by_day):
+                dow = datetime.date.fromisoformat(d_iso).strftime("%a")
+                lines.append(f"  {d_iso} ({dow}): " + "; ".join(recent_by_day[d_iso]))
     else:
         lines.append(
             "Exercise history: nothing logged in the last 4 weeks -- treat as sedentary/starting fresh"
@@ -1451,8 +1483,8 @@ def _claude_generate_workout_plan(stats_text, timeout=90):
         "- Give only each segment's duration in whole minutes after ' - ' at the end of the line, "
         "never a clock time.\n\n"
         f"Data:\n{stats_text}\n\n"
-        "Respond in exactly this format and nothing else: each of the 7 days (Monday through "
-        "Sunday, in order) as its own line-starting heading, followed by either the single word "
+        "Respond in exactly this format and nothing else: each of the 7 days (Sunday through "
+        "Saturday, in order) as its own line-starting heading, followed by either the single word "
         "'Rest' on its own line, or 1-8 lines of '<segment name> - <duration minutes>':\n"
         + "\n".join(f"{d}\n<segments or Rest>" for d in WORKOUT_DAYS)
     )
@@ -6679,6 +6711,8 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         person = safe_name(body.get("person", ""))
         start = body.get("start", "")
         end = body.get("end", "")
+        client_date = body.get("client_date")
+        replace = bool(body.get("replace"))
         if (
             not person
             or not re.match(r"^\d{4}-\d{2}-\d{2}$", start)
@@ -6710,7 +6744,7 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         goals = dict(goals_row) if goals_row else {}
         conn.close()
 
-        stats_text = _build_coach_profile_text(person, goals)
+        stats_text = _build_coach_profile_text(person, goals, today_str=client_date)
         try:
             suggested = _claude_generate_workout_plan(stats_text)
         except urllib.error.HTTPError as e:
@@ -6725,16 +6759,28 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             return self._error(f"could not reach the workout coach: {e}", 502)
 
         start_time = _workout_start_time(goals)
+        start_d = datetime.date.fromisoformat(start)
+        end_d = datetime.date.fromisoformat(end)
+        span = min(max((end_d - start_d).days + 1, 1), 7)
         week_dates = [
-            (
-                datetime.date.fromisoformat(start) + datetime.timedelta(days=i)
-            ).isoformat()
-            for i in range(7)
+            (start_d + datetime.timedelta(days=i)).isoformat()
+            for i in range(span)
         ]
+        by_day = {d["day"].upper(): d for d in suggested}
         created = []
         conn = get_db()
-        for date, day in zip(week_dates, suggested, strict=False):
-            if date in planned_dates or date in logged_dates or not day["segments"]:
+        if replace:
+            for date in week_dates:
+                if date not in logged_dates:
+                    conn.execute(
+                        "DELETE FROM planned_exercises WHERE person=? AND date=?",
+                        (person, date),
+                    )
+            planned_dates = set()
+        for date in week_dates:
+            day_name = datetime.date.fromisoformat(date).strftime("%A").upper()
+            day = by_day.get(day_name)
+            if not day or date in planned_dates or date in logged_dates or not day["segments"]:
                 continue
             for seg in _schedule_day_segments(day["segments"], start_time):
                 conn.execute(
@@ -7620,10 +7666,7 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         force = (qs.get("force") or [""])[0] == "1"
         if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", today):
             return self._error("invalid params")
-        week_start = (
-            datetime.date.fromisoformat(today)
-            - datetime.timedelta(days=datetime.date.fromisoformat(today).weekday())
-        ).isoformat()
+        week_start = _sunday_week_start(datetime.date.fromisoformat(today)).isoformat()
 
         conn = get_db()
         cached = conn.execute(
@@ -7659,7 +7702,7 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         ).fetchone()
         goals = dict(goals_row) if goals_row else {}
         conn.close()
-        stats_text = _build_coach_profile_text(person, goals)
+        stats_text = _build_coach_profile_text(person, goals, today_str=today)
 
         try:
             raw_days = _claude_generate_workout_plan(stats_text)
@@ -7898,13 +7941,13 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
                 "active_record": tr_cur > 0 and tr_cur >= tr_best,
             }
 
-        # Biggest workout week (Mon-Sun)
+        # Biggest workout week (Sun-Sat)
         today_d = datetime.date.fromisoformat(today)
-        this_wk_start = (today_d - datetime.timedelta(days=today_d.weekday())).isoformat()
+        this_wk_start = _sunday_week_start(today_d).isoformat()
         weeks = {}
         for r in ex_rows:
             d = datetime.date.fromisoformat(r["date"])
-            wk = (d - datetime.timedelta(days=d.weekday())).isoformat()
+            wk = _sunday_week_start(d).isoformat()
             w = weeks.setdefault(wk, {"days": set(), "mins": 0.0, "kcal": 0.0})
             w["days"].add(r["date"])
             w["mins"] += r["duration_min"] or 0.0

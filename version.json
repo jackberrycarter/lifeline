@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.26.2",
+  "version": "2026.12.26.3",
   "released": "2026-12-26",
-  "summary": "Click-to-zoom full-screen workout viewer (Left/Right arrow keys to step through exercises & stretches, Space to start/pause timer, Esc to close), eager cached exercise images so bottom illustrations never drop, and Kettlebell Upright Rows illustration."
+  "summary": "Weeks now start on Sunday (Sun-Sat) across all calendars, Visual Guide, and Personal Records; smarter workout coach sees 7-day exact logs, hydration, and BP notes; first 11 crisp HD remastered exercise illustrations; added WHATS-NEW.md guide for users and AI assistants."
 }
