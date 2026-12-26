@@ -8,6 +8,20 @@
 
 ---
 
+## `2026.12.26.4` — Native Google Gemini API Support (Coach, Workout Generator & Label Photos)
+
+### Plain-English Highlights
+- **Google Gemini support added alongside Claude and Ollama:** You can now plug in a Google Gemini API key (`GEMINI_API_KEY` + `GEMINI_MODEL`, defaulting to `gemini-4-neon`) to power the **Coach** tab, **weekly progressive-overload workout generator**, and **nutrition-label photo reader** — with automatic fallback to Claude or local Ollama if unset or unreachable.
+- **Cloud vision for nutrition labels:** With a Gemini key set, snapping a nutrition-label photo reads the panel directly through Gemini without needing a local GPU vision model running.
+
+### Technical Details (For AI Assistants)
+- **Files changed:** `server.py`, `.env.example`, `docker-compose.yml`, `version.json`.
+- **New config keys (`.env` or `data/settings.json`):** `GEMINI_API_KEY`, `GEMINI_MODEL` (default `gemini-4-neon`), `GEMINI_BASE_URL` (default `https://generativelanguage.googleapis.com`).
+- **Priority chain:** Gemini (when `GEMINI_API_KEY` + `GEMINI_MODEL` are set) → Claude (`ANTHROPIC_API_KEY`) → local Ollama (`OLLAMA_URL`). All existing Claude and Ollama setups continue working unchanged.
+- **Implementation:** Pure stdlib REST (`_gemini_chat()` + `_gemini_clean_schema()` + Gemini vision inside `_coach_read_label()`), preserving Gemini `thoughtSignature` across multi-turn tool calls.
+
+---
+
 ## `2026.12.26.3` — Sunday–Saturday Weeks, Smarter Workout Coach & HD Exercise Art (Batch 1)
 
 ### Plain-English Highlights

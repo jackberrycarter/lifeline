@@ -115,6 +115,11 @@ _ENV_DEFAULTS = {
     "ANTHROPIC_BASE_URL": os.environ.get(
         "ANTHROPIC_BASE_URL", "https://api.anthropic.com"
     ).rstrip("/"),
+    "GEMINI_API_KEY": os.environ.get("GEMINI_API_KEY", ""),
+    "GEMINI_MODEL": os.environ.get("GEMINI_MODEL", "gemini-4-neon"),
+    "GEMINI_BASE_URL": os.environ.get(
+        "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com"
+    ).rstrip("/"),
 }
 
 USDA_API_KEY = _ENV_DEFAULTS["USDA_API_KEY"]
@@ -127,6 +132,9 @@ ANTHROPIC_API_KEY = _ENV_DEFAULTS["ANTHROPIC_API_KEY"]
 ANTHROPIC_MODEL = _ENV_DEFAULTS["ANTHROPIC_MODEL"]
 COACH_MODEL = _ENV_DEFAULTS["COACH_MODEL"]
 ANTHROPIC_BASE_URL = _ENV_DEFAULTS["ANTHROPIC_BASE_URL"]
+GEMINI_API_KEY = _ENV_DEFAULTS["GEMINI_API_KEY"]
+GEMINI_MODEL = _ENV_DEFAULTS["GEMINI_MODEL"]
+GEMINI_BASE_URL = _ENV_DEFAULTS["GEMINI_BASE_URL"]
 
 
 def _read_settings_file():
@@ -143,6 +151,7 @@ def _read_settings_file():
 def _apply_runtime_settings():
     global USDA_API_KEY, HA_URL, HA_TOKEN, OLLAMA_URL, OLLAMA_MODEL
     global OLLAMA_VISION_MODEL, ANTHROPIC_API_KEY, ANTHROPIC_MODEL, COACH_MODEL
+    global GEMINI_API_KEY, GEMINI_MODEL, GEMINI_BASE_URL
     saved = _read_settings_file()
 
     def pick(key):
@@ -159,6 +168,9 @@ def _apply_runtime_settings():
     ANTHROPIC_API_KEY = pick("ANTHROPIC_API_KEY")
     ANTHROPIC_MODEL = pick("ANTHROPIC_MODEL") or _ENV_DEFAULTS["ANTHROPIC_MODEL"]
     COACH_MODEL = pick("COACH_MODEL")
+    GEMINI_API_KEY = pick("GEMINI_API_KEY")
+    GEMINI_MODEL = pick("GEMINI_MODEL") or _ENV_DEFAULTS["GEMINI_MODEL"]
+    GEMINI_BASE_URL = (pick("GEMINI_BASE_URL") or _ENV_DEFAULTS["GEMINI_BASE_URL"]).rstrip("/")
 
 
 def _write_settings_file(updates):
@@ -192,7 +204,9 @@ def _public_integrations_status():
         "ollamaVisionModel": OLLAMA_VISION_MODEL if OLLAMA_VISION_MODEL != OLLAMA_MODEL else "",
         "anthropicConfigured": bool(ANTHROPIC_API_KEY),
         "coachModel": COACH_MODEL,
-        "aiConfigured": bool(OLLAMA_URL or (ANTHROPIC_API_KEY and COACH_MODEL)),
+        "geminiConfigured": bool(GEMINI_API_KEY),
+        "geminiModel": GEMINI_MODEL,
+        "aiConfigured": bool(OLLAMA_URL or (GEMINI_API_KEY and GEMINI_MODEL) or (ANTHROPIC_API_KEY and COACH_MODEL)),
     }
 
 def _read_local_version():
@@ -1489,7 +1503,25 @@ def _claude_generate_workout_plan(stats_text, timeout=90):
         + "\n".join(f"{d}\n<segments or Rest>" for d in WORKOUT_DAYS)
     )
     text = None
-    if ANTHROPIC_API_KEY:
+    if GEMINI_API_KEY and GEMINI_MODEL:
+        try:
+            resp = _gemini_chat(
+                [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
+                timeout=max(timeout, 120),
+            )
+            text = "\n".join(
+                b["text"] for b in resp.get("content", []) if b.get("type") == "text"
+            ).strip() or None
+        except AI_NETWORK_ERRORS as e:
+            detail = (
+                e.read().decode()[:300]
+                if isinstance(e, urllib.error.HTTPError) and e.fp is not None
+                else e
+            )
+            if not ANTHROPIC_API_KEY and not OLLAMA_URL:
+                raise
+            _log_error(f"workout-gemini failed, falling back: {detail}")
+    if text is None and ANTHROPIC_API_KEY:
         try:
             url = f"{ANTHROPIC_BASE_URL}/v1/messages"
             body = json.dumps(
@@ -1855,8 +1887,152 @@ def _claude_chat(messages, system=None, tools=None, timeout=90, model=None):
     return {"content": data.get("content") or []}
 
 
+def _gemini_clean_schema(schema):
+    """Strip JSON-Schema keywords Gemini's functionDeclarations reject."""
+    if not isinstance(schema, dict):
+        return schema
+    out = {}
+    t = schema.get("type")
+    if isinstance(t, list):
+        non_null = [x for x in t if x != "null"]
+        if non_null:
+            out["type"] = non_null[0]
+        if "null" in t:
+            out["nullable"] = True
+    elif t:
+        out["type"] = t
+    for k in ("description", "enum", "required", "nullable"):
+        if k in schema:
+            out[k] = schema[k]
+    if "properties" in schema and isinstance(schema["properties"], dict):
+        out["properties"] = {
+            pk: _gemini_clean_schema(pv) for pk, pv in schema["properties"].items()
+        }
+    if "items" in schema:
+        out["items"] = _gemini_clean_schema(schema["items"])
+    return out
+
+
+def _gemini_chat(messages, system=None, tools=None, timeout=120, model=None):
+    """Same {"content": [blocks]} in/out shape as _claude_chat/_ollama_chat,
+    against the Google Gemini generateContent REST API (pure stdlib HTTP)."""
+    use_model = (model or GEMINI_MODEL).removeprefix("models/")
+    id_to_name = {}
+    contents = []
+    for m in messages:
+        role = "model" if m["role"] == "assistant" else "user"
+        raw = m["content"]
+        if isinstance(raw, str):
+            raw = [{"type": "text", "text": raw}] if raw.strip() else []
+        parts = []
+        for b in raw:
+            btype = b.get("type")
+            if btype == "text":
+                txt = b.get("text") or ""
+                if txt.strip():
+                    parts.append({"text": txt})
+            elif btype == "tool_use":
+                tid = b.get("id") or ""
+                name = b.get("name") or ""
+                if tid and name:
+                    id_to_name[tid] = name
+                part = {"functionCall": {"name": name, "args": b.get("input") or {}}}
+                if b.get("_gemini_sig"):
+                    part["thoughtSignature"] = b["_gemini_sig"]
+                parts.append(part)
+            elif btype == "tool_result":
+                tid = b.get("tool_use_id") or ""
+                fn_name = id_to_name.get(tid) or "tool"
+                parts.append(
+                    {
+                        "functionResponse": {
+                            "name": fn_name,
+                            "response": {"result": str(b.get("content") or "")},
+                        }
+                    }
+                )
+        if not parts:
+            continue
+        if contents and contents[-1]["role"] == role:
+            contents[-1]["parts"].extend(parts)
+        else:
+            contents.append({"role": role, "parts": parts})
+
+    body = {
+        "contents": contents,
+        "generationConfig": {"maxOutputTokens": 8192},
+    }
+    if system:
+        body["systemInstruction"] = {"parts": [{"text": system}]}
+    if tools:
+        body["tools"] = [
+            {
+                "functionDeclarations": [
+                    {
+                        "name": t["name"],
+                        "description": t.get("description", ""),
+                        "parameters": _gemini_clean_schema(t.get("input_schema") or {}),
+                    }
+                    for t in tools
+                ]
+            }
+        ]
+
+    url = f"{GEMINI_BASE_URL}/v1beta/models/{use_model}:generateContent"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode(),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": GEMINI_API_KEY,
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read())
+    cands = data.get("candidates") or []
+    if not cands:
+        raise ValueError("gemini returned no candidates")
+    raw_parts = (cands[0].get("content") or {}).get("parts") or []
+    out_blocks = []
+    for p in raw_parts:
+        if p.get("thought") is True:
+            continue
+        if "text" in p and (p["text"] or "").strip():
+            out_blocks.append({"type": "text", "text": p["text"]})
+        elif "functionCall" in p:
+            fc = p["functionCall"] or {}
+            blk = {
+                "type": "tool_use",
+                "id": f"gem_{uuid.uuid4().hex[:12]}",
+                "name": fc.get("name") or "",
+                "input": fc.get("args") or {},
+            }
+            if p.get("thoughtSignature"):
+                blk["_gemini_sig"] = p["thoughtSignature"]
+            out_blocks.append(blk)
+    um = data.get("usageMetadata") or {}
+    print(
+        f"coach-gemini {use_model} in={um.get('promptTokenCount')} out={um.get('candidatesTokenCount')}",
+        flush=True,
+    )
+    return {"content": out_blocks}
+
+
 def _coach_chat(messages, system=None, tools=None, timeout=90):
-    """Coach's model call: Claude when configured, local Ollama as fallback."""
+    """Coach's model call: Gemini first when configured, then Claude, then local Ollama."""
+    if GEMINI_API_KEY and GEMINI_MODEL:
+        try:
+            return _gemini_chat(messages, system=system, tools=tools, timeout=max(timeout, 120))
+        except AI_NETWORK_ERRORS as e:
+            if not (COACH_MODEL and ANTHROPIC_API_KEY) and not OLLAMA_URL:
+                raise
+            detail = (
+                e.read().decode()[:300]
+                if isinstance(e, urllib.error.HTTPError) and e.fp is not None
+                else e
+            )
+            _log_error(f"coach-gemini failed, falling back: {detail}")
     if COACH_MODEL and ANTHROPIC_API_KEY:
         try:
             return _claude_chat(messages, system=system, tools=tools, timeout=timeout)
@@ -3949,7 +4125,7 @@ class CoachHandlers:
             {
                 "status": prof["status"] if prof else "new",
                 "mode": mode,
-                "ai_configured": bool(OLLAMA_URL or (ANTHROPIC_API_KEY and COACH_MODEL)),
+                "ai_configured": bool(OLLAMA_URL or (GEMINI_API_KEY and GEMINI_MODEL) or (ANTHROPIC_API_KEY and COACH_MODEL)),
                 "intake_done": [k for k in topic_keys if p["answers"].get(k)],
                 "intake_total": len(topic_keys),
                 "summary": p.get("client_summary"),
@@ -3964,8 +4140,8 @@ class CoachHandlers:
         today = body.get("client_date") or datetime.date.today().isoformat()
         if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", today):
             return self._error("invalid payload")
-        if not (OLLAMA_URL or (ANTHROPIC_API_KEY and COACH_MODEL)):
-            return self._error("AI isn't configured on this server yet — open Setup Wizard to connect Ollama or Claude.", 501)
+        if not (OLLAMA_URL or (GEMINI_API_KEY and GEMINI_MODEL) or (ANTHROPIC_API_KEY and COACH_MODEL)):
+            return self._error("AI isn't configured on this server yet — open Setup Wizard to connect Ollama, Gemini, or Claude.", 501)
         prof = _coach_load(person)
         if not prof:
             init_mode = _coach_mode(person, None)
@@ -4303,23 +4479,68 @@ def _coach_read_label(image_b64, timeout=240):
         "label has one, else null. Numbers only, no units. Use null for anything you cannot clearly read -- "
         "never guess. If there is no nutrition label in the photo, return all nulls."
     )
-    body = {
-        "model": OLLAMA_VISION_MODEL,
-        "stream": False,
-        "think": False,
-        "format": schema,
-        "options": {"temperature": 0},
-        "messages": [{"role": "user", "content": prompt, "images": [image_b64]}],
-    }
-    req = urllib.request.Request(
-        f"{OLLAMA_URL}/api/chat",
-        data=json.dumps(body).encode(),
-        method="POST",
-        headers={"Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read())
-    raw = (data.get("message") or {}).get("content") or "{}"
+    raw = None
+    if GEMINI_API_KEY and GEMINI_MODEL:
+        try:
+            use_model = GEMINI_MODEL.removeprefix("models/")
+            gbody = {
+                "contents": [
+                    {
+                        "role": "user",
+                        "parts": [
+                            {"text": prompt},
+                            {"inlineData": {"mimeType": "image/jpeg", "data": image_b64}},
+                        ],
+                    }
+                ],
+                "generationConfig": {
+                    "temperature": 0,
+                    "responseMimeType": "application/json",
+                },
+            }
+            greq = urllib.request.Request(
+                f"{GEMINI_BASE_URL}/v1beta/models/{use_model}:generateContent",
+                data=json.dumps(gbody).encode(),
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": GEMINI_API_KEY,
+                },
+            )
+            with urllib.request.urlopen(greq, timeout=min(timeout, 120)) as resp:
+                gdata = json.loads(resp.read())
+            parts = ((gdata.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+            raw = "".join(
+                p.get("text", "") for p in parts if not p.get("thought")
+            ).strip() or None
+            print(f"label-gemini {use_model} ok", flush=True)
+        except AI_NETWORK_ERRORS as e:
+            detail = (
+                e.read().decode()[:300]
+                if isinstance(e, urllib.error.HTTPError) and e.fp is not None
+                else e
+            )
+            if not OLLAMA_URL:
+                raise
+            _log_error(f"label-gemini failed, falling back to Ollama: {detail}")
+    if raw is None:
+        body = {
+            "model": OLLAMA_VISION_MODEL,
+            "stream": False,
+            "think": False,
+            "format": schema,
+            "options": {"temperature": 0},
+            "messages": [{"role": "user", "content": prompt, "images": [image_b64]}],
+        }
+        req = urllib.request.Request(
+            f"{OLLAMA_URL}/api/chat",
+            data=json.dumps(body).encode(),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read())
+        raw = (data.get("message") or {}).get("content") or "{}"
     try:
         out = json.loads(raw)
     except json.JSONDecodeError:
@@ -4501,8 +4722,8 @@ class CoachLabelHandlers:
         note = (body.get("note") or "").strip()[:500]
         if not person or not re.match(r"^\d{4}-\d{2}-\d{2}$", today):
             return self._error("invalid payload")
-        if not OLLAMA_URL:
-            return self._error("local AI isn't configured on this server", 501)
+        if not GEMINI_API_KEY and not OLLAMA_URL:
+            return self._error("no vision AI is configured on this server", 501)
         try:
             raw = base64.b64decode(body.get("image_base64", ""), validate=True)
         except (binascii.Error, ValueError):
@@ -6314,8 +6535,8 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
     def h_post_wizard_ai_ideas(self, body):
         meal = body.get("meal") or "dinner"
         protein = body.get("protein") or ""
-        if not OLLAMA_URL:
-            return self._error("local AI isn't configured on this server", 501)
+        if not GEMINI_API_KEY and not OLLAMA_URL:
+            return self._error("no vision AI is configured on this server", 501)
         protein_label = {
             "chicken": "chicken",
             "beef": "beef",
@@ -6344,8 +6565,8 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         history = body.get("messages", [])
         if not person or not isinstance(history, list) or not history:
             return self._error("invalid payload")
-        if not OLLAMA_URL:
-            return self._error("local AI isn't configured on this server", 501)
+        if not GEMINI_API_KEY and not OLLAMA_URL:
+            return self._error("no vision AI is configured on this server", 501)
 
         conn = get_db()
         goals_row = conn.execute(
@@ -6719,7 +6940,7 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             or not re.match(r"^\d{4}-\d{2}-\d{2}$", end)
         ):
             return self._error("invalid payload")
-        if not ANTHROPIC_API_KEY and not OLLAMA_URL:
+        if not GEMINI_API_KEY and not ANTHROPIC_API_KEY and not OLLAMA_URL:
             return self._error("the workout coach isn't configured on this server", 501)
 
         conn = get_db()
@@ -7688,7 +7909,7 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             cached_response()
             return
 
-        if not ANTHROPIC_API_KEY and not OLLAMA_URL:
+        if not GEMINI_API_KEY and not ANTHROPIC_API_KEY and not OLLAMA_URL:
             conn.close()
             if cached:
                 cached_response(stale=True)
