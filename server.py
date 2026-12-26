@@ -4588,7 +4588,7 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         with contextlib.suppress(Exception):
             self._error(msg, status)
 
-    def _file(self, path, content_type):
+    def _file(self, path, content_type, cache_control=None):
         try:
             with open(path, "rb") as f:
                 body = f.read()
@@ -4599,6 +4599,8 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        if cache_control:
+            self.send_header("Cache-Control", cache_control)
         self.end_headers()
         self.wfile.write(body)
 
@@ -4642,7 +4644,9 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             slug = path[len("/exercises/"):-len(".webp")]
             if re.match(r"^[a-z0-9_]+$", slug):
                 self._file(
-                    os.path.join(STATIC_DIR, "exercises", f"{slug}.webp"), "image/webp"
+                    os.path.join(STATIC_DIR, "exercises", f"{slug}.webp"),
+                    "image/webp",
+                    cache_control="public, max-age=86400",
                 )
             else:
                 self._error("not found", 404)
@@ -8299,7 +8303,10 @@ if __name__ == "__main__":
     _apply_runtime_settings()
     init_db()
     threading.Thread(target=_reminder_loop, daemon=True).start()
-    httpd = ThreadingHTTPServer((HOST, PORT), Handler)
+    class _LifelineHTTPServer(ThreadingHTTPServer):
+        request_queue_size = 64
+
+    httpd = _LifelineHTTPServer((HOST, PORT), Handler)
     if os.path.exists(TLS_CERT) and os.path.exists(TLS_KEY):
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(TLS_CERT, TLS_KEY)

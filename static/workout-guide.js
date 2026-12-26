@@ -559,16 +559,32 @@
     return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   }
 
+  let wgLbIndex = -1;
+  let wgLbItems = [];
+  let wgLbKeyBound = false;
+
   function syncTimerDom() {
     const dig = document.getElementById('wgTimerDigits');
     const tog = document.getElementById('wgTimerToggle');
     const snd = document.getElementById('wgSoundBtn');
-    if (!dig) return;
-    dig.textContent = fmtTime(timerSec);
-    dig.classList.toggle('warn', timerHandle !== null && timerSec > 0 && timerSec <= 5);
-    dig.classList.toggle('done', timerSec === 0);
+    const txt = fmtTime(timerSec);
+    const isWarn = timerHandle !== null && timerSec > 0 && timerSec <= 5;
+    const isDone = timerSec === 0;
+    if (dig) {
+      dig.textContent = txt;
+      dig.classList.toggle('warn', isWarn);
+      dig.classList.toggle('done', isDone);
+    }
     if (tog) tog.textContent = timerHandle ? 'Pause' : 'Start';
     if (snd) snd.textContent = soundOn ? '🔔 On' : '🔕 Off';
+    const lbDig = document.getElementById('wgLbDigits');
+    const lbTog = document.getElementById('wgLbToggle');
+    if (lbDig) {
+      lbDig.textContent = txt;
+      lbDig.classList.toggle('warn', isWarn);
+      lbDig.classList.toggle('done', isDone);
+    }
+    if (lbTog) lbTog.textContent = timerHandle ? 'Pause' : 'Start';
   }
 
   function wgStartPreset(sec, label, sub) {
@@ -823,9 +839,10 @@
       });
     });
 
-    // Render exercise cards
+    // Render exercise cards + build ordered full-screen playlist
     const dayIdx = new Date(day.date + 'T12:00:00').getDay();
     const stoicText = STOIC_PROMPTS[(dayIdx + wgStoicOffset) % STOIC_PROMPTS.length];
+    wgLbItems = [];
 
     const grid = document.getElementById('wgCardsGrid');
     grid.innerHTML = day.cards.map((c, cIdx) => {
@@ -881,6 +898,23 @@
           const checks = (sub.checks && sub.checks.length) ? sub.checks : ['Done'];
           const allSubDone = c.logged || checks.every((_, bIdx) => Boolean(st[`sub_${c.num}_${subIdx}_${bIdx}`]));
           if (allSubDone) subDoneCount += 1;
+          const lbIdx = wgLbItems.length;
+          wgLbItems.push({
+            kind: 'sub',
+            cIdx,
+            cardNum: c.num,
+            subIdx,
+            groupTitle: c.title,
+            title: sub.title,
+            badge: sub.hold,
+            badgeTone: 'calm',
+            icon: sub.icon || 'warmup',
+            cues: sub.cues || [],
+            checks,
+            timers: sub.timers || [],
+            logged: Boolean(c.logged),
+            date: day.date,
+          });
           const subChecksHtml = checks.map((lbl, bIdx) => {
             const bDone = Boolean(c.logged || st[`sub_${c.num}_${subIdx}_${bIdx}`]);
             return `<button class="wg-btn wg-btn-sm ${bDone ? 'wg-btn-ok' : ''}" data-wg-subcheck="${c.num}:${subIdx}:${bIdx}:${checks.length}:${c.substeps.length}">${bDone ? '✓ ' : ''}${wgEsc(lbl)}</button>`;
@@ -896,8 +930,9 @@
                   <h5 class="wg-subcard-title">${subIdx + 1}. ${wgEsc(sub.title)}</h5>
                   <span class="wg-badge wg-badge-calm wg-sub-badge">${wgEsc(sub.hold)}</span>
                 </div>
-                <div class="wg-subart">
-                  <img class="wg-subart-img" src="/exercises/${wgEsc(sub.icon || 'warmup')}.webp" alt="${wgEsc(sub.title)}" loading="lazy">
+                <div class="wg-subart wg-zoomable" data-wg-open-lb="${lbIdx}" title="Click for full-screen view (← → arrows to step through)">
+                  <img class="wg-subart-img" src="/exercises/${wgEsc(sub.icon || 'warmup')}.webp" alt="${wgEsc(sub.title)}">
+                  <span class="wg-zoom-hint" aria-hidden="true">⤢</span>
                 </div>
                 <ul class="wg-subcues">${(sub.cues || []).map(x => `<li>${wgEsc(x)}</li>`).join('')}</ul>
               </div>
@@ -917,15 +952,41 @@
         : setsHtml;
 
       const hasIcon = Boolean(c.icon);
+      let cardLbIdx = -1;
+      if (!hasSubsteps) {
+        cardLbIdx = wgLbItems.length;
+        wgLbItems.push({
+          kind: 'card',
+          cIdx,
+          cardNum: c.num,
+          groupTitle: day.theme,
+          title: c.title,
+          badge: c.badge,
+          badgeTone: c.badge_tone || 'work',
+          icon: c.icon || '',
+          cues: c.cues || [],
+          sets: c.sets || [],
+          timers: c.timers || [],
+          logged: Boolean(c.logged),
+          groupMember: Boolean(c.group_member),
+          rawActivity: c.raw_activity,
+          durationMin: c.duration_min,
+          plannedId: c.planned_id,
+          isMeditation: Boolean(c.is_meditation),
+          stoicText,
+          date: day.date,
+        });
+      }
+
       const artHtml = hasIcon
         ? (() => {
-            const imgHtml = `<img class="wg-art-img" src="/exercises/${wgEsc(c.icon)}.webp" alt="${wgEsc(c.title)}" loading="lazy">`;
+            const imgHtml = `<img class="wg-art-img" src="/exercises/${wgEsc(c.icon)}.webp" alt="${wgEsc(c.title)}">`;
             const artContent = c.is_meditation
-              ? `<div class="wg-art-img-frame">${imgHtml}</div>${pacerHtml}`
-              : imgHtml;
-            return `<div class="wg-art ${c.is_meditation ? 'wg-art-meditation' : ''}">${artContent}</div>`;
+              ? `<div class="wg-art-img-frame wg-zoomable" data-wg-open-lb="${cardLbIdx}" title="Click for full-screen view (← → arrows to step through)">${imgHtml}<span class="wg-zoom-hint" aria-hidden="true">⤢</span></div>${pacerHtml}`
+              : `${imgHtml}<span class="wg-zoom-hint" aria-hidden="true">⤢</span>`;
+            return `<div class="wg-art ${c.is_meditation ? 'wg-art-meditation' : 'wg-zoomable'}" ${c.is_meditation ? '' : `data-wg-open-lb="${cardLbIdx}" title="Click for full-screen view (← → arrows to step through)"`}>${artContent}</div>`;
           })()
-        : `<div class="wg-art wg-art-textonly"><div class="wg-art-textonly-title">${wgEsc(c.title)}</div><div class="wg-art-textonly-sub">Custom exercise — follow the form cues and timer below</div></div>`;
+        : `<div class="wg-art wg-art-textonly wg-zoomable" data-wg-open-lb="${cardLbIdx}" title="Click for full-screen view (← → arrows to step through)"><div class="wg-art-textonly-title">${wgEsc(c.title)}</div><div class="wg-art-textonly-sub">Custom exercise — follow the form cues and timer below</div><span class="wg-zoom-hint" aria-hidden="true">⤢</span></div>`;
 
       return `
         <article class="wg-card ${c.full_width || hasSubsteps ? 'wg-card-wide' : ''} ${isDone ? 'is-done' : ''}">
@@ -950,6 +1011,17 @@
           </div>
         </article>`;
     }).join('');
+
+    // Auto-retry any exercise illustration if a transient network hiccup drops it
+    grid.querySelectorAll('img').forEach(img => {
+      img.addEventListener('error', () => {
+        const tries = parseInt(img.dataset.retry || '0', 10);
+        if (tries >= 2) return;
+        img.dataset.retry = String(tries + 1);
+        const base = img.getAttribute('src').split('?')[0];
+        setTimeout(() => { img.src = `${base}?r=${tries + 1}`; }, 500 * (tries + 1));
+      });
+    });
 
     // Bind card handlers
     grid.querySelectorAll('[data-wg-check]').forEach(btn => {
@@ -1031,6 +1103,14 @@
       });
     });
 
+    grid.querySelectorAll('[data-wg-open-lb]').forEach(el => {
+      el.addEventListener('click', (e) => {
+        if (e.target && e.target.closest('button')) return;
+        const idx = parseInt(el.dataset.wgOpenLb, 10);
+        if (!Number.isNaN(idx)) openLightbox(idx);
+      });
+    });
+
     const breathBtn = document.getElementById('wgBreathBtn');
     if (breathBtn) breathBtn.addEventListener('click', wgToggleBreath);
 
@@ -1039,6 +1119,220 @@
       wgStoicOffset = (wgStoicOffset + 1) % STOIC_PROMPTS.length;
       renderView();
     });
+
+    if (wgLbIndex >= 0) renderLightbox();
+  }
+
+  function ensureLightbox() {
+    let el = document.getElementById('wgLightbox');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'wgLightbox';
+      el.className = 'wg-lb hidden';
+      el.setAttribute('role', 'dialog');
+      el.setAttribute('aria-modal', 'true');
+      el.innerHTML = `<div class="wg-lb-panel" id="wgLbPanel"></div>`;
+      el.addEventListener('click', (e) => {
+        if (e.target === el) closeLightbox();
+      });
+      document.body.appendChild(el);
+    }
+    if (!wgLbKeyBound) {
+      wgLbKeyBound = true;
+      document.addEventListener('keydown', (e) => {
+        if (wgLbIndex < 0) return;
+        const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+        if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeLightbox();
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          stepLightbox(1);
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          stepLightbox(-1);
+        } else if (e.key === ' ') {
+          e.preventDefault();
+          wgToggleTimer();
+        }
+      });
+    }
+    return el;
+  }
+
+  function openLightbox(idx) {
+    if (!wgLbItems.length) return;
+    ensureLightbox();
+    wgLbIndex = Math.max(0, Math.min(idx, wgLbItems.length - 1));
+    document.getElementById('wgLightbox').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    renderLightbox();
+  }
+
+  function closeLightbox() {
+    wgLbIndex = -1;
+    const el = document.getElementById('wgLightbox');
+    if (el) el.classList.add('hidden');
+    document.body.style.overflow = '';
+  }
+
+  function stepLightbox(delta) {
+    if (wgLbIndex < 0 || !wgLbItems.length) return;
+    const next = wgLbIndex + delta;
+    if (next < 0 || next >= wgLbItems.length) return;
+    wgLbIndex = next;
+    renderLightbox();
+  }
+
+  function renderLightbox() {
+    const panel = document.getElementById('wgLbPanel');
+    if (!panel || wgLbIndex < 0 || !wgLbItems.length) return;
+    if (wgLbIndex >= wgLbItems.length) wgLbIndex = wgLbItems.length - 1;
+    const item = wgLbItems[wgLbIndex];
+    const st = getDayState(item.date);
+    const badgeCls = item.badgeTone === 'calm' ? 'wg-badge-calm' : 'wg-badge-work';
+    const hasPrev = wgLbIndex > 0;
+    const hasNext = wgLbIndex < wgLbItems.length - 1;
+
+    let checksHtml = '';
+    if (item.kind === 'sub') {
+      checksHtml = item.checks.map((lbl, bIdx) => {
+        const bDone = Boolean(item.logged || st[`sub_${item.cardNum}_${item.subIdx}_${bIdx}`]);
+        return `<button class="wg-btn ${bDone ? 'wg-btn-ok' : ''}" data-lb-subcheck="${bIdx}">${bDone ? '✓ ' : ''}${wgEsc(lbl)}</button>`;
+      }).join('');
+    } else if (item.sets && item.sets.length) {
+      checksHtml = item.sets.map((sLbl, sIdx) => {
+        const sDone = Boolean(item.logged || st[`set_${item.cardNum}_${sIdx}`]);
+        return `<button class="wg-btn ${sDone ? 'wg-btn-ok' : ''}" data-lb-set="${sIdx}">${sDone ? '✓ ' : ''}${wgEsc(sLbl)}</button>`;
+      }).join('');
+    } else if (item.groupMember) {
+      const cDone = Boolean(item.logged || st[`card_${item.cardNum}`]);
+      checksHtml = `<button class="wg-btn ${cDone ? 'wg-btn-ok' : ''}" data-lb-cardcheck="1">${cDone ? '✓ Done' : 'Done'}</button>`;
+    }
+
+    const logBtnHtml = (item.kind === 'card' && !item.groupMember)
+      ? (item.logged
+          ? `<span class="wg-badge wg-badge-logged" style="margin:0; font-size:0.95rem;">✓ Logged</span>`
+          : `<button class="wg-btn wg-btn-ok" id="wgLbLogBtn">✓ Log Exercise</button>`)
+      : (item.logged ? `<span class="wg-badge wg-badge-logged" style="margin:0; font-size:0.95rem;">✓ Logged</span>` : '');
+
+    const presetsHtml = (item.timers || []).map((t, tIdx) => `
+      <button class="wg-btn wg-btn-primary" data-lb-timer="${tIdx}">⏱ ${wgEsc(t.label)}</button>
+    `).join('');
+
+    const stoicBlock = item.isMeditation && item.stoicText
+      ? `<div class="wg-lb-stoic"><strong>Stoic intention:</strong> ${wgEsc(item.stoicText)}</div>`
+      : '';
+
+    const lbArtHtml = item.icon
+      ? `<div class="wg-lb-art"><img class="wg-lb-img" src="/exercises/${wgEsc(item.icon)}.webp" alt="${wgEsc(item.title)}"></div>`
+      : `<div class="wg-lb-art wg-art-textonly"><div class="wg-art-textonly-title" style="font-size:1.4rem;">${wgEsc(item.title)}</div><div class="wg-art-textonly-sub" style="font-size:1rem;">Custom exercise — follow the form cues and timer below</div></div>`;
+
+    panel.innerHTML = `
+      <div class="wg-lb-head">
+        <div class="wg-lb-head-left">
+          <div class="wg-lb-kicker">Step ${wgLbIndex + 1} of ${wgLbItems.length} • ${wgEsc(item.groupTitle)}</div>
+          <div class="wg-lb-title-row">
+            <h3 class="wg-lb-title">${wgEsc(item.title)}</h3>
+            <span class="wg-badge ${badgeCls} wg-lb-badge">${wgEsc(item.badge)}</span>
+          </div>
+        </div>
+        <div class="wg-btn-group">
+          ${logBtnHtml}
+          <button class="wg-btn" id="wgLbClose" title="Close (Esc)">✕ Close</button>
+        </div>
+      </div>
+
+      <div class="wg-lb-stage">
+        <button class="wg-lb-arrow" id="wgLbPrev" ${hasPrev ? '' : 'disabled'} aria-label="Previous exercise" title="Previous (←)">‹</button>
+        ${lbArtHtml}
+        <button class="wg-lb-arrow" id="wgLbNext" ${hasNext ? '' : 'disabled'} aria-label="Next exercise" title="Next (→)">›</button>
+      </div>
+
+      <ul class="wg-lb-cues">${(item.cues || []).map(x => `<li>${wgEsc(x)}</li>`).join('')}</ul>
+      ${stoicBlock}
+
+      <div class="wg-lb-foot">
+        <div class="wg-btn-group">
+          ${checksHtml}
+          ${presetsHtml}
+        </div>
+        <div class="wg-lb-timer">
+          <div id="wgLbDigits" class="wg-lb-digits">${fmtTime(timerSec)}</div>
+          <button class="wg-btn wg-btn-sm wg-btn-primary" id="wgLbToggle">${timerHandle ? 'Pause' : 'Start'}</button>
+          <button class="wg-btn wg-btn-sm" id="wgLbPlus">+15s</button>
+          <button class="wg-btn wg-btn-sm" id="wgLbReset">Reset</button>
+        </div>
+      </div>
+      <div class="wg-lb-keys">← / → Arrow keys to scroll through workout • Space to Start / Pause timer • Esc to close</div>
+    `;
+
+    document.getElementById('wgLbClose').addEventListener('click', closeLightbox);
+    document.getElementById('wgLbPrev').addEventListener('click', () => stepLightbox(-1));
+    document.getElementById('wgLbNext').addEventListener('click', () => stepLightbox(1));
+    document.getElementById('wgLbToggle').addEventListener('click', wgToggleTimer);
+    document.getElementById('wgLbPlus').addEventListener('click', () => wgAddTimer(15));
+    document.getElementById('wgLbReset').addEventListener('click', wgResetTimer);
+
+    const logBtn = document.getElementById('wgLbLogBtn');
+    if (logBtn) {
+      logBtn.addEventListener('click', () => {
+        logCardToLifeline(item.date, item.rawActivity, item.durationMin, item.plannedId, false);
+      });
+    }
+
+    panel.querySelectorAll('[data-lb-timer]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const t = item.timers[parseInt(btn.dataset.lbTimer, 10)];
+        if (t) wgStartPreset(t.sec, `${item.title} — ${t.label}`, t.sub || '');
+      });
+    });
+
+    panel.querySelectorAll('[data-lb-subcheck]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const bIdx = parseInt(btn.dataset.lbSubcheck, 10);
+        const cur = getDayState(item.date);
+        const k = `sub_${item.cardNum}_${item.subIdx}_${bIdx}`;
+        cur[k] = !cur[k];
+        const day = wgWeekData && wgWeekData.days.find(d => d.date === item.date);
+        const card = day && day.cards.find(x => x.num === item.cardNum);
+        if (card && Array.isArray(card.substeps)) {
+          cur[`card_${item.cardNum}`] = card.substeps.every((sub, sI) => {
+            const cnt = (sub.checks && sub.checks.length) ? sub.checks.length : 1;
+            for (let j = 0; j < cnt; j++) if (!cur[`sub_${item.cardNum}_${sI}_${j}`]) return false;
+            return true;
+          });
+        }
+        setDayState(item.date, cur);
+        renderView();
+      });
+    });
+
+    panel.querySelectorAll('[data-lb-set]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sIdx = parseInt(btn.dataset.lbSet, 10);
+        const cur = getDayState(item.date);
+        const k = `set_${item.cardNum}_${sIdx}`;
+        cur[k] = !cur[k];
+        let all = true;
+        for (let i = 0; i < item.sets.length; i++) if (!cur[`set_${item.cardNum}_${i}`]) all = false;
+        if (all) cur[`card_${item.cardNum}`] = true;
+        setDayState(item.date, cur);
+        renderView();
+      });
+    });
+
+    panel.querySelectorAll('[data-lb-cardcheck]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const cur = getDayState(item.date);
+        cur[`card_${item.cardNum}`] = !cur[`card_${item.cardNum}`];
+        setDayState(item.date, cur);
+        renderView();
+      });
+    });
+
+    syncTimerDom();
   }
 
   window.renderVisualGuide = async function (startIso) {

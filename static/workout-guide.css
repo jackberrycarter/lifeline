@@ -561,3 +561,204 @@
   font-weight: 700;
   color: var(--warn);
 }
+
+/* Click-to-zoom illustrations & full-screen workout lightbox */
+.wg-zoomable {
+  position: relative;
+  cursor: zoom-in;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.wg-zoomable:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(94, 176, 255, 0.25);
+}
+.wg-zoom-hint {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #ffffff;
+  font-size: 1rem;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.55;
+  pointer-events: none;
+  transition: opacity 0.15s, transform 0.15s;
+}
+.wg-zoomable:hover .wg-zoom-hint {
+  opacity: 1;
+  transform: scale(1.08);
+}
+
+.wg-lb {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(6, 9, 18, 0.9);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.wg-lb.hidden {
+  display: none !important;
+}
+.wg-lb-panel {
+  width: min(1240px, 95vw);
+  max-height: 94vh;
+  overflow-y: auto;
+  background: var(--panel);
+  border: 2px solid var(--accent);
+  border-radius: 20px;
+  padding: 20px 24px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+.wg-lb-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.wg-lb-head-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.wg-lb-kicker {
+  font-size: 0.92rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.wg-lb-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.wg-lb-title {
+  margin: 0;
+  font-size: clamp(1.55rem, 2.8vw, 2.2rem);
+  font-weight: 900;
+  line-height: 1.15;
+}
+.wg-lb-badge {
+  margin-top: 0;
+  font-size: 0.94rem;
+  padding: 6px 13px;
+}
+.wg-lb-stage {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: 14px;
+}
+@media (max-width: 720px) {
+  .wg-lb-stage { grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 8px; }
+}
+.wg-lb-arrow {
+  appearance: none;
+  height: 96px;
+  border-radius: 14px;
+  background: var(--panel2);
+  color: var(--text);
+  border: 2px solid var(--border);
+  font-size: 2.6rem;
+  font-weight: 900;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.15s, background 0.15s, transform 0.1s;
+}
+.wg-lb-arrow:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent, #0b1520);
+}
+.wg-lb-arrow:active:not(:disabled) { transform: scale(0.95); }
+.wg-lb-arrow:disabled {
+  opacity: 0.25;
+  cursor: not-allowed;
+}
+.wg-lb-art {
+  background: #ffffff;
+  border: 2px solid var(--border);
+  border-radius: 16px;
+  padding: 18px;
+  min-height: 280px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.wg-lb-img {
+  display: block;
+  height: min(44vh, 420px);
+  max-height: 46vh;
+  max-width: 100%;
+  width: auto;
+  object-fit: contain;
+}
+.wg-lb-cues {
+  margin: 0;
+  padding-left: 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 1.18rem;
+  line-height: 1.48;
+}
+.wg-lb-stoic {
+  background: var(--panel2);
+  border-left: 4px solid var(--accent2);
+  border-radius: 10px;
+  padding: 12px 16px;
+  font-size: 1.06rem;
+  color: var(--muted);
+}
+.wg-lb-foot {
+  border-top: 1.5px solid var(--border);
+  padding-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.wg-lb-timer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  background: var(--panel2);
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 12px;
+}
+.wg-lb-digits {
+  font-size: 1.7rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  min-width: 78px;
+  text-align: center;
+  color: var(--accent);
+}
+.wg-lb-digits.warn { color: var(--warn); }
+.wg-lb-digits.done { color: var(--accent2); }
+.wg-lb-keys {
+  text-align: center;
+  font-size: 0.9rem;
+  color: var(--muted);
+}

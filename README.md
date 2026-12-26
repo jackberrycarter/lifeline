@@ -126,7 +126,9 @@ own, not something to hide.
   kettlebells, flat treadmill, and VR cardio), plus a dedicated **Visual Guide**
   tab with illustrated form cards, step-by-step guided **Warm-Up (6 moves)** and
   **Cooldown (5 stretches)** routines with dedicated graphics, exact hold times,
-  how-to cues, and per-stretch timers, expanded 9-pose Yoga & 12-stretch flows,
+  how-to cues, and per-stretch timers, a **full-screen workout viewer** (click
+  any illustration to zoom in and step through the whole session with Left/Right
+  arrow keys and Spacebar timer control), expanded 9-pose Yoga & 12-stretch flows,
   set checkoffs, audible countdown timers (3-2-1 ticks + finish chime), a
   4-in/6-out breathing pacer, and one-tap logging straight into Lifeline
 - **Coach tab** — a nutritionist/coaching persona that runs an intake

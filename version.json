@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.26.1",
+  "version": "2026.12.26.2",
   "released": "2026-12-26",
-  "summary": "Deep step-by-step stretching guidance (named stretches, exact hold times, how-to cues, per-stretch timers, and 16 new dedicated illustrations for Warm-Up, Cooldown, and 12-stretch days) plus daily nutrition totals on the Meal Plan calendar."
+  "summary": "Click-to-zoom full-screen workout viewer (Left/Right arrow keys to step through exercises & stretches, Space to start/pause timer, Esc to close), eager cached exercise images so bottom illustrations never drop, and Kettlebell Upright Rows illustration."
 }

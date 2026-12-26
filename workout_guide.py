@@ -1018,6 +1018,22 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
             ],
             "timers": [{"label": "60s Rest", "sec": 60, "sub": "Relax core and breathe deep"}],
         }
+    elif "upright row" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 12, "", "60s REST")
+        w_lbl = _extract_weight_label(raw)
+        card = {
+            "title": f"Kettlebell Upright Rows ({w_lbl})" if w_lbl else "Kettlebell Upright Rows",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "kb_upright_row",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Stand tall holding the weight with both hands in front of your thighs, core braced",
+                "Pull straight up close to your body to upper-chest height, leading with elbows out wide (keep elbows at or slightly below shoulder height)",
+                "Exhale on the pull, lower slowly under control — no swinging your lower back",
+            ],
+            "timers": [{"label": "60s Rest", "sec": 60, "sub": "Shake out traps, shoulders & grip"}],
+        }
     elif "row" in low:
         n_sets, badge = _fmt_rep_badge(raw, 3, 12, "/ARM", "60s REST")
         w_lbl = _extract_weight_label(raw)
