@@ -432,7 +432,18 @@
   .plan-cal-mealcol{font-size:0.8rem}
   .plan-cal-cell{padding:8px; min-height:76px}
   .plan-cal-item{padding:6px 8px; margin-bottom:6px; font-size:0.86rem; line-height:1.3}
+  .plan-cal-item .item-body{flex:1 1 auto; min-width:0}
+  .plan-cal-item .item-meta{display:block; font-size:0.78rem; color:var(--muted); margin-top:3px; font-weight:500}
   .plan-cal-empty{font-size:0.82rem}
+  .plan-cal-totcol{background:var(--panel2); padding:10px 4px; font-size:0.76rem; font-weight:700; color:var(--accent); display:flex; align-items:center; justify-content:center; text-transform:uppercase; border-top:2px solid var(--border)}
+  .plan-cal-totcell{background:var(--panel2); padding:10px 9px; border-top:2px solid var(--border); font-size:0.82rem; line-height:1.45}
+  .plan-cal-totcell .tot-cal{font-size:0.98rem; font-weight:700; margin-bottom:5px; color:var(--text)}
+  .plan-cal-totcell .tot-cal .tot-goal{font-size:0.76rem; font-weight:500; color:var(--muted)}
+  .plan-cal-totcell .tot-row{display:flex; justify-content:space-between; gap:6px; color:var(--muted)}
+  .plan-cal-totcell .tot-row strong{color:var(--text); font-weight:600}
+  .plan-cal-totcell .tot-ok{color:var(--accent2) !important}
+  .plan-cal-totcell .tot-warn{color:var(--warn) !important}
+  .plan-cal-totcell .tot-over{color:var(--danger) !important}
   .coach-messages .chat-msg{max-width:78ch}
   .home-split, .today-grid{display:block}
   @media (min-width:1100px){
@@ -3267,7 +3278,9 @@ async function renderPlanWeek(){
   const [entries] = await Promise.all([
     api(`/api/plan?person=${encodeURIComponent(currentPerson)}&start=${weekDates[0]}&end=${weekDates[6]}`),
     renderStandingMealsCard(),
+    currentGoals ? Promise.resolve() : loadGoals(),
   ]);
+  const g = currentGoals || {};
   const meals = ['breakfast','lunch','dinner','snack'];
   const mealLabels = {breakfast:'B', lunch:'L', dinner:'D', snack:'S'};
   const shortDayLabels = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
@@ -3290,14 +3303,17 @@ async function renderPlanWeek(){
         html += '<div class="plan-cal-empty">+ add</div>';
       } else {
         items.forEach(({e: it, idx}) => {
+          const cal = Math.round(it.calories || 0);
+          const pro = Math.round(it.protein || 0);
+          const meta = `${cal.toLocaleString()} cal · ${pro}g P`;
           if(it.standing){
             html += `<div class="plan-cal-item standing" data-detail-idx="${idx}" title="Permanent meal — click for details">
-              <span class="name"><span class="perm-tag">↻</span>${esc(it.name)}</span>
+              <div class="item-body"><span class="name"><span class="perm-tag">↻</span>${esc(it.name)}</span><span class="item-meta">${meta}</span></div>
               <span class="del" data-skip-standing="${it.standing_id}" data-skip-date="${it.date}" title="Skip this day only">×</span>
             </div>`;
           } else {
             html += `<div class="plan-cal-item" data-detail-idx="${idx}">
-              <span class="name">${esc(it.name)}</span>
+              <div class="item-body"><span class="name">${esc(it.name)}</span><span class="item-meta">${meta}</span></div>
               <span class="del" data-plan-id="${it.id}">×</span>
             </div>`;
           }
@@ -3305,6 +3321,38 @@ async function renderPlanWeek(){
       }
       html += '</div>';
     });
+  });
+
+  // Daily Totals row across the bottom of the calendar
+  html += '<div class="plan-cal-totcol">Total</div>';
+  weekDates.forEach(d => {
+    const dayItems = entries.filter(e => e.date === d);
+    if(dayItems.length === 0){
+      html += '<div class="plan-cal-totcell"><span style="color:var(--muted)">—</span></div>';
+      return;
+    }
+    const cal = dayItems.reduce((a, b) => a + (b.calories || 0), 0);
+    const pro = dayItems.reduce((a, b) => a + (b.protein || 0), 0);
+    const carbs = dayItems.reduce((a, b) => a + (b.carbs || 0), 0);
+    const fat = dayItems.reduce((a, b) => a + (b.fat || 0), 0);
+    const sod = dayItems.reduce((a, b) => a + (b.sodium || 0), 0);
+
+    const calCls = (g.calories && cal > g.calories) ? 'tot-over' : '';
+    const proCls = (g.protein && pro >= g.protein) ? 'tot-ok' : '';
+    const carbCls = (g.carbs && carbs > g.carbs) ? 'tot-over' : '';
+    const fatCls = (g.fat && fat > g.fat) ? 'tot-over' : '';
+    const sodCls = g.sodium
+      ? (sod > g.sodium ? 'tot-over' : (sod >= g.sodium * 0.9 ? 'tot-warn' : 'tot-ok'))
+      : '';
+    const calGoalTxt = g.calories ? ` <span class="tot-goal">/ ${Math.round(g.calories).toLocaleString()}</span>` : '';
+
+    html += `<div class="plan-cal-totcell">
+      <div class="tot-cal ${calCls}">${Math.round(cal).toLocaleString()} cal${calGoalTxt}</div>
+      <div class="tot-row"><span>Protein</span><strong class="${proCls}">${Math.round(pro)}g</strong></div>
+      <div class="tot-row"><span>Carbs</span><strong class="${carbCls}">${Math.round(carbs)}g</strong></div>
+      <div class="tot-row"><span>Fat</span><strong class="${fatCls}">${Math.round(fat)}g</strong></div>
+      <div class="tot-row"><span>Sodium</span><strong class="${sodCls}">${Math.round(sod).toLocaleString()} mg</strong></div>
+    </div>`;
   });
   html += '</div></div>';
   card.innerHTML = html;
@@ -3383,7 +3431,7 @@ function showMealDetail(it){
     <p style="margin:8px 0 20px">
       ${it.servings_planned}&times; ${it.serving_qty} ${esc(it.serving_unit)} &middot;
       ${it.calories.toFixed(0)} kcal &middot;
-      P${it.protein.toFixed(0)}g &middot; C${it.carbs.toFixed(0)}g &middot; F${it.fat.toFixed(0)}g
+      P${it.protein.toFixed(0)}g &middot; C${it.carbs.toFixed(0)}g &middot; F${it.fat.toFixed(0)}g &middot; Na ${Math.round(it.sodium || 0).toLocaleString()} mg
     </p>
 
     <strong>How to prepare</strong>

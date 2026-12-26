@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.25.2",
-  "released": "2026-12-25",
-  "summary": "Fixed Coach thinking-block signature error during Claude intake and tool calls, and fixed Windows Start Menu updater encoding issue."
+  "version": "2026.12.26.1",
+  "released": "2026-12-26",
+  "summary": "Deep step-by-step stretching guidance (named stretches, exact hold times, how-to cues, per-stretch timers, and 16 new dedicated illustrations for Warm-Up, Cooldown, and 12-stretch days) plus daily nutrition totals on the Meal Plan calendar."
 }

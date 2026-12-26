@@ -873,6 +873,49 @@
             </button>`).join('')}</div>`
         : '';
 
+      const hasSubsteps = Array.isArray(c.substeps) && c.substeps.length > 0;
+      let subDoneCount = 0;
+      let substepsHtml = '';
+      if (hasSubsteps) {
+        const subCards = c.substeps.map((sub, subIdx) => {
+          const checks = (sub.checks && sub.checks.length) ? sub.checks : ['Done'];
+          const allSubDone = c.logged || checks.every((_, bIdx) => Boolean(st[`sub_${c.num}_${subIdx}_${bIdx}`]));
+          if (allSubDone) subDoneCount += 1;
+          const subChecksHtml = checks.map((lbl, bIdx) => {
+            const bDone = Boolean(c.logged || st[`sub_${c.num}_${subIdx}_${bIdx}`]);
+            return `<button class="wg-btn wg-btn-sm ${bDone ? 'wg-btn-ok' : ''}" data-wg-subcheck="${c.num}:${subIdx}:${bIdx}:${checks.length}:${c.substeps.length}">${bDone ? '✓ ' : ''}${wgEsc(lbl)}</button>`;
+          }).join('');
+          const subTimersHtml = (sub.timers || []).map((t, tIdx) => `
+            <button class="wg-btn wg-btn-sm wg-btn-primary" data-wg-subtimer="${cIdx}:${subIdx}:${tIdx}">
+              ⏱ ${wgEsc(t.label)}
+            </button>`).join('');
+          return `
+            <div class="wg-subcard ${allSubDone ? 'is-done' : ''}">
+              <div class="wg-subcard-top">
+                <div class="wg-subcard-head">
+                  <h5 class="wg-subcard-title">${subIdx + 1}. ${wgEsc(sub.title)}</h5>
+                  <span class="wg-badge wg-badge-calm wg-sub-badge">${wgEsc(sub.hold)}</span>
+                </div>
+                <div class="wg-subart">
+                  <img class="wg-subart-img" src="/exercises/${wgEsc(sub.icon || 'warmup')}.webp" alt="${wgEsc(sub.title)}" loading="lazy">
+                </div>
+                <ul class="wg-subcues">${(sub.cues || []).map(x => `<li>${wgEsc(x)}</li>`).join('')}</ul>
+              </div>
+              <div class="wg-subfoot">
+                <div class="wg-btn-group">${subChecksHtml}</div>
+                <div class="wg-btn-group">${subTimersHtml}</div>
+              </div>
+            </div>`;
+        }).join('');
+        substepsHtml = `
+          ${c.subtitle ? `<p class="wg-subtitle">${wgEsc(c.subtitle)}</p>` : ''}
+          <div class="wg-substeps-grid">${subCards}</div>`;
+      }
+
+      const subProgHtml = hasSubsteps
+        ? `<div class="wg-subprog"><strong>${subDoneCount} / ${c.substeps.length}</strong> stretches completed${subDoneCount === c.substeps.length && !c.logged ? ' — ready to Log!' : ''}</div>`
+        : setsHtml;
+
       const hasIcon = Boolean(c.icon);
       const artHtml = hasIcon
         ? (() => {
@@ -885,8 +928,8 @@
         : `<div class="wg-art wg-art-textonly"><div class="wg-art-textonly-title">${wgEsc(c.title)}</div><div class="wg-art-textonly-sub">Custom exercise — follow the form cues and timer below</div></div>`;
 
       return `
-        <article class="wg-card ${isDone ? 'is-done' : ''}">
-          <div style="display:flex; flex-direction:column; gap:11px;">
+        <article class="wg-card ${c.full_width || hasSubsteps ? 'wg-card-wide' : ''} ${isDone ? 'is-done' : ''}">
+          <div style="display:flex; flex-direction:column; gap:12px;">
             <div class="wg-card-head">
               <div>
                 <h4 class="wg-card-title">${c.num}. ${wgEsc(c.title)}</h4>
@@ -894,13 +937,15 @@
               </div>
               ${actionBtns}
             </div>
-            ${artHtml}
-            <ul class="wg-cues">${(c.cues || []).map(x => `<li>${wgEsc(x)}</li>`).join('')}</ul>
+            ${hasSubsteps
+              ? substepsHtml
+              : `${artHtml}
+                 <ul class="wg-cues">${(c.cues || []).map(x => `<li>${wgEsc(x)}</li>`).join('')}</ul>`}
             ${chipsHtml}
             ${stoicHtml}
           </div>
           <div class="wg-card-foot">
-            ${setsHtml}
+            ${subProgHtml}
             ${timersHtml}
           </div>
         </article>`;
@@ -928,6 +973,38 @@
         if (all) cur[`card_${num}`] = true;
         setDayState(day.date, cur);
         renderView();
+      });
+    });
+
+    grid.querySelectorAll('[data-wg-subcheck]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const [num, subIdx, bIdx, btnTotal, subTotal] = btn.dataset.wgSubcheck.split(':').map(Number);
+        const cur = getDayState(day.date);
+        const k = `sub_${num}_${subIdx}_${bIdx}`;
+        cur[k] = !cur[k];
+        const card = day.cards.find(x => x.num === num);
+        if (card && Array.isArray(card.substeps)) {
+          const allDone = card.substeps.every((sub, sI) => {
+            const cnt = (sub.checks && sub.checks.length) ? sub.checks.length : 1;
+            for (let j = 0; j < cnt; j++) {
+              if (!cur[`sub_${num}_${sI}_${j}`]) return false;
+            }
+            return true;
+          });
+          cur[`card_${num}`] = allDone;
+        }
+        setDayState(day.date, cur);
+        renderView();
+      });
+    });
+
+    grid.querySelectorAll('[data-wg-subtimer]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const [cIdx, subIdx, tIdx] = btn.dataset.wgSubtimer.split(':').map(Number);
+        const card = day.cards[cIdx];
+        const sub = card && card.substeps && card.substeps[subIdx];
+        const t = sub && sub.timers && sub.timers[tIdx];
+        if (t) wgStartPreset(t.sec, `${sub.title} — ${t.label}`, t.sub || '');
       });
     });
 

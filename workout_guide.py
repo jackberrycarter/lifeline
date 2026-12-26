@@ -282,67 +282,320 @@ YOGA_9_POSES = [
     },
 ]
 
-STRETCH_12_BLOCKS = [
+WARMUP_STRETCH_STEPS = [
     {
-        "title": "Standing Upper Body Stretches",
-        "badge": "3 MOVES • ~3 MIN",
-        "badge_tone": "calm",
-        "icon": "stretch_standing",
+        "title": "Neck Side Tilt",
+        "hold": "25 SEC / SIDE",
+        "icon": "stretch_neck_tilt",
+        "checks": ["Left 25s", "Right 25s"],
         "cues": [
-            "1. Neck Side Tilt (25s/side) — tilt ear to shoulder, drop other arm",
-            "2. Cross-Body Shoulder (30s/side) — pull arm across chest, shoulder down",
-            "3. Doorway Chest (30s) — forearms on frame, lean gently forward",
+            "Stand tall with feet hip-width apart and drop both shoulders down away from your ears.",
+            "Gently tilt one ear toward your shoulder while letting the opposite arm hang heavy at your side (rest your hand lightly on your head — never pull or yank).",
+            "Breathe smooth for 25 seconds, slowly return to center, then switch sides.",
         ],
         "timers": [
-            {"label": "25s", "sec": 25, "sub": "Neck side tilt — gentle tension only"},
-            {"label": "30s", "sec": 30, "sub": "Shoulder or doorway chest — exhale into it"},
+            {"label": "25s / Side", "sec": 25, "sub": "Neck side tilt — gentle weight only, drop opposite shoulder"},
         ],
     },
     {
-        "title": "Standing Lower Body Stretches",
-        "badge": "3 MOVES • ~3 MIN",
-        "badge_tone": "calm",
-        "icon": "warmup",
+        "title": "Arm Circles (Forward & Back)",
+        "hold": "40 SEC • 20s EACH WAY",
+        "icon": "warmup_arm_circles",
+        "checks": ["Forward 20s", "Backward 20s"],
         "cues": [
-            "4. Overhead Side Reach (25s/side) — reach up and over, hips steady",
-            "5. Standing Quad (30s/side) — hold wall for balance, pull heel back",
-            "6. Wall Calf Stretch (35s/side) — back leg straight, press heel flat",
+            "Stand feet shoulder-width apart and extend both arms straight out to your sides at shoulder height, palms facing down.",
+            "Make smooth, controlled forward circles for 20 seconds — start small and gradually widen them as your shoulders warm up.",
+            "Pause briefly, then reverse into backward circles for 20 seconds with your ribs tucked and neck relaxed.",
         ],
         "timers": [
-            {"label": "30s", "sec": 30, "sub": "Hold steady — no bouncing"},
-            {"label": "35s", "sec": 35, "sub": "Wall calf stretch — back heel flat"},
+            {"label": "20s / Way", "sec": 20, "sub": "Arm circles — 20s forward, then 20s backward"},
         ],
     },
     {
-        "title": "Floor / Mat Spine & Hips",
-        "badge": "3 MOVES • ~3 MIN",
-        "badge_tone": "calm",
-        "icon": "yoga_low_lunge",
+        "title": "Shoulder Rolls",
+        "hold": "40 SEC • 20s EACH WAY",
+        "icon": "warmup_shoulder_rolls",
+        "checks": ["Back 20s", "Forward 20s"],
         "cues": [
-            "7. Cat-Cow Back (60s slow) — arch and round smoothly with breath",
-            "8. Child's Pose (45s) — knees wide, hips back, arms long",
-            "9. Kneeling Hip Flexor (30s/side) — pad back knee, shift gently forward",
+            "Stand tall with both arms hanging loose at your sides and chest open.",
+            "Shrug your shoulders smoothly up toward your ears, roll them back by squeezing your shoulder blades together, and drop them down — repeat for 20 seconds.",
+            "Reverse direction and roll both shoulders smoothly forward for 20 seconds while breathing steady.",
         ],
         "timers": [
-            {"label": "30s", "sec": 30, "sub": "Kneeling hip flexor — torso tall"},
-            {"label": "45s", "sec": 45, "sub": "Child's Pose — relax shoulders"},
-            {"label": "60s", "sec": 60, "sub": "Slow Cat-Cow with your breath"},
+            {"label": "20s / Way", "sec": 20, "sub": "Shoulder rolls — big slow circles, 20s back then 20s forward"},
         ],
     },
     {
-        "title": "Floor / Mat Hamstrings & Finish",
-        "badge": "3 MOVES • ~3 MIN",
-        "badge_tone": "calm",
-        "icon": "yoga_child",
+        "title": "Standing Torso Twists",
+        "hold": "45 SEC • CONTINUOUS",
+        "icon": "warmup_torso_twists",
+        "checks": ["Done 45s"],
         "cues": [
-            "10. Seated Hamstring (30s/side) — flat back, hinge gently toward shin",
-            "11. Double Knee-to-Chest (40s) — lie back, hug both knees gently",
-            "12. Seated Butterfly (40s) — soles together, sit tall, rise slowly",
+            "Stand with feet slightly wider than shoulder-width, knees soft, and elbows bent loosely at chest height.",
+            "Gently rotate your upper body left and right in an easy rhythm, letting your back heel pivot slightly so your knees never twist.",
+            "Exhale softly on each turn and keep your hips loose — never snap or force the twist.",
         ],
         "timers": [
-            {"label": "30s", "sec": 30, "sub": "Seated hamstring — flat back"},
-            {"label": "40s", "sec": 40, "sub": "Knee-to-chest or Butterfly — rise slowly"},
+            {"label": "45s Flow", "sec": 45, "sub": "Standing torso twists — pivot back heel, easy rhythm"},
         ],
+    },
+    {
+        "title": "Overhead Side Reach",
+        "hold": "25 SEC / SIDE",
+        "icon": "stretch_side_reach",
+        "checks": ["Left 25s", "Right 25s"],
+        "cues": [
+            "Stand tall with feet shoulder-width apart, reach one arm straight up overhead, and rest your other hand lightly on your hip.",
+            "Keep your hips centered and facing forward as you reach tall and lean gently to the opposite side until you feel a clean stretch down your ribs and lat.",
+            "Hold 25 seconds with steady breaths, stand back upright, then switch sides.",
+        ],
+        "timers": [
+            {"label": "25s / Side", "sec": 25, "sub": "Overhead side reach — keep hips steady, reach tall"},
+        ],
+    },
+    {
+        "title": "Bodyweight Half-Squats",
+        "hold": "60 SEC • 10–12 SLOW REPS",
+        "icon": "warmup_bw_squat",
+        "checks": ["Done 60s"],
+        "cues": [
+            "Stand with feet slightly wider than shoulder-width, toes turned slightly out, and arms extended straight out in front for balance.",
+            "Push your hips back and bend your knees smoothly into a comfortable half-to-parallel squat, keeping your chest tall and heels flat on the floor.",
+            "Stand back up slowly and repeat 10–12 easy reps over 60 seconds to warm up your hips, glutes, and knees before main work.",
+        ],
+        "timers": [
+            {"label": "60s Squats", "sec": 60, "sub": "10–12 slow bodyweight half-squats — wake up hips & knees"},
+        ],
+    },
+]
+
+COOLDOWN_STRETCH_STEPS = [
+    {
+        "title": "Cross-Body Shoulder Stretch",
+        "hold": "30 SEC / SIDE",
+        "icon": "stretch_shoulder",
+        "checks": ["Left 30s", "Right 30s"],
+        "cues": [
+            "Stand tall and bring one straight arm across your chest at shoulder height.",
+            "Hook your opposite forearm just above or below the elbow (never directly on the elbow joint) and gently draw the arm closer to your chest.",
+            "Keep the stretching shoulder dropped down away from your ear, exhale into mild tension for 30 seconds, then switch sides.",
+        ],
+        "timers": [
+            {"label": "30s / Side", "sec": 30, "sub": "Cross-body shoulder — keep shoulder down, breathe easy"},
+        ],
+    },
+    {
+        "title": "Doorway Chest Stretch",
+        "hold": "30 SEC HOLD",
+        "icon": "stretch_doorway_chest",
+        "checks": ["Done 30s"],
+        "cues": [
+            "Stand inside an open doorway and place both forearms flat against the doorframe with elbows bent at 90 degrees around shoulder height.",
+            "Step one foot gently forward and lean your chest through the doorway until you feel a mild, open stretch across your chest and front shoulders.",
+            "Keep your lower back neutral (don't arch it) and take slow, steady breaths for 30 seconds.",
+        ],
+        "timers": [
+            {"label": "30s Hold", "sec": 30, "sub": "Doorway chest stretch — gentle lean, steady breaths"},
+        ],
+    },
+    {
+        "title": "Standing Quad Stretch",
+        "hold": "30 SEC / SIDE",
+        "icon": "stretch_quad",
+        "checks": ["Left 30s", "Right 30s"],
+        "cues": [
+            "Stand beside a wall or sturdy counter and place one hand flat on it for steady balance.",
+            "Bend your opposite knee, grab the top of your foot or ankle, and gently draw your heel toward your glute while keeping your knees close together and torso tall.",
+            "Slightly tuck your hips under to feel a clean stretch along the front of your thigh — hold 30 seconds, then switch sides.",
+        ],
+        "timers": [
+            {"label": "30s / Side", "sec": 30, "sub": "Standing quad — hold wall, keep knees together"},
+        ],
+    },
+    {
+        "title": "Wall Calf Stretch",
+        "hold": "35 SEC / SIDE",
+        "icon": "stretch_calf",
+        "checks": ["Left 35s", "Right 35s"],
+        "cues": [
+            "Face a wall at arm's length and place both palms flat against it at chest height.",
+            "Step one foot back into a staggered stance with the back knee straight and toes pointing straight ahead, pressing that back heel firmly into the floor.",
+            "Lean gently forward by bending your front knee until you feel a steady pull in your back calf — hold 35 seconds with no bouncing, then switch legs.",
+        ],
+        "timers": [
+            {"label": "35s / Side", "sec": 35, "sub": "Wall calf stretch — back leg straight, heel flat"},
+        ],
+    },
+    {
+        "title": "Child's Pose",
+        "hold": "60 SEC • RISE SLOWLY",
+        "icon": "stretch_childs_pose",
+        "checks": ["Done 60s"],
+        "cues": [
+            "Kneel on your mat with big toes touching and knees spread comfortably wide, then sit your hips gently back toward your heels.",
+            "Walk your hands straight forward along the mat until your arms are long and lower your forehead comfortably toward the mat.",
+            "Take slow, deep belly breaths for 60 seconds to unwind your lower back and heart rate — sit upright for 10 seconds before standing up.",
+        ],
+        "timers": [
+            {"label": "60s Hold", "sec": 60, "sub": "Child's Pose — deep belly breaths, rise slowly at end"},
+        ],
+    },
+]
+
+STRETCH_12_POSES = [
+    {
+        "title": "Neck Side Tilt",
+        "badge": "25 SEC / SIDE • STANDING",
+        "badge_tone": "calm",
+        "icon": "stretch_neck_tilt",
+        "sets": ["Left Side", "Right Side"],
+        "cues": [
+            "Stand tall with feet hip-width apart and drop both shoulders away from your ears.",
+            "Gently tilt one ear toward your shoulder and let the opposite arm hang heavy (light hand weight only — never pull).",
+            "Hold 25 seconds breathing smooth, return slowly to center, and switch sides.",
+        ],
+        "timers": [{"label": "25s / Side", "sec": 25, "sub": "Neck side tilt — gentle tension only"}],
+    },
+    {
+        "title": "Cross-Body Shoulder Stretch",
+        "badge": "30 SEC / SIDE • STANDING",
+        "badge_tone": "calm",
+        "icon": "stretch_shoulder",
+        "sets": ["Left Side", "Right Side"],
+        "cues": [
+            "Stand tall and bring one straight arm across your chest at shoulder height.",
+            "Hook your other forearm above or below the elbow (not on the joint) and gently pull it closer across your chest.",
+            "Keep the stretching shoulder dropped down, breathe steady for 30 seconds, then switch arms.",
+        ],
+        "timers": [{"label": "30s / Side", "sec": 30, "sub": "Cross-body shoulder — keep shoulder down"}],
+    },
+    {
+        "title": "Doorway Chest Stretch",
+        "badge": "30 SEC HOLD • STANDING",
+        "badge_tone": "calm",
+        "icon": "stretch_doorway_chest",
+        "cues": [
+            "Stand in an open doorway with both forearms flat against the frame and elbows bent at 90 degrees.",
+            "Step one foot slightly forward and lean your chest gently through the frame until you feel an open stretch across your chest.",
+            "Keep your lower back neutral and exhale steadily for 30 seconds.",
+        ],
+        "timers": [{"label": "30s Hold", "sec": 30, "sub": "Doorway chest — lean gently forward"}],
+    },
+    {
+        "title": "Overhead Side Reach",
+        "badge": "25 SEC / SIDE • STANDING",
+        "badge_tone": "calm",
+        "icon": "stretch_side_reach",
+        "sets": ["Left Side", "Right Side"],
+        "cues": [
+            "Stand feet shoulder-width apart, reach one arm straight overhead, and rest your other hand on your hip.",
+            "Keep hips centered and lean smoothly to the opposite side to lengthen your ribs and lat.",
+            "Hold 25 seconds with calm breaths, stand tall, then switch sides.",
+        ],
+        "timers": [{"label": "25s / Side", "sec": 25, "sub": "Overhead side reach — keep hips steady"}],
+    },
+    {
+        "title": "Standing Quad Stretch",
+        "badge": "30 SEC / SIDE • STANDING",
+        "badge_tone": "calm",
+        "icon": "stretch_quad",
+        "sets": ["Left Side", "Right Side"],
+        "cues": [
+            "Stand next to a wall or counter and place one hand flat on it for steady balance.",
+            "Bend your opposite knee, grab the top of your foot or ankle, and gently pull your heel toward your glute.",
+            "Keep knees close together and chest tall without arching your lower back — 30 seconds per side.",
+        ],
+        "timers": [{"label": "30s / Side", "sec": 30, "sub": "Standing quad — hold wall for balance"}],
+    },
+    {
+        "title": "Wall Calf Stretch",
+        "badge": "35 SEC / SIDE • STANDING",
+        "badge_tone": "calm",
+        "icon": "stretch_calf",
+        "sets": ["Left Side", "Right Side"],
+        "cues": [
+            "Face a wall at arm's length with both palms flat at chest height and step one foot back.",
+            "Keep the back leg straight, toes pointed forward, and press the back heel firmly flat into the floor.",
+            "Bend your front knee gently toward the wall — hold 35 seconds with no bouncing, then switch legs.",
+        ],
+        "timers": [{"label": "35s / Side", "sec": 35, "sub": "Wall calf stretch — back heel flat"}],
+    },
+    {
+        "title": "Cat-Cow Back Mobility",
+        "badge": "60 SEC • SLOW MAT FLOW",
+        "badge_tone": "calm",
+        "icon": "stretch_cat_cow",
+        "cues": [
+            "Start on hands and knees on your mat with wrists under shoulders and knees under hips.",
+            "Inhale as you gently drop your belly and lift your chest/tailbone (Cow); exhale as you round your spine up toward the ceiling and tuck your chin (Cat).",
+            "Move smoothly back and forth with your breath for a full 60 seconds — never rush.",
+        ],
+        "timers": [{"label": "60s Slow Flow", "sec": 60, "sub": "Cat-Cow — move smoothly with your breath"}],
+    },
+    {
+        "title": "Child's Pose",
+        "badge": "45–60 SEC • MAT",
+        "badge_tone": "calm",
+        "icon": "stretch_childs_pose",
+        "cues": [
+            "Kneel on your mat with knees spread comfortably wide and big toes touching, then sink hips back toward your heels.",
+            "Reach both arms straight out in front on the mat and let your forehead and shoulders relax down.",
+            "Take slow, deep belly breaths for 45–60 seconds.",
+        ],
+        "timers": [
+            {"label": "45s Hold", "sec": 45, "sub": "Child's Pose — relax shoulders & lower back"},
+            {"label": "60s Hold", "sec": 60, "sub": "Extended Child's Pose — deep exhales"},
+        ],
+    },
+    {
+        "title": "Kneeling Hip Flexor Stretch",
+        "badge": "30 SEC / SIDE • MAT",
+        "badge_tone": "calm",
+        "icon": "stretch_hip_flexor",
+        "sets": ["Left Side", "Right Side"],
+        "cues": [
+            "Kneel with your back knee padded on a folded mat or towel and plant your front foot flat with knee over ankle.",
+            "Keep your torso tall, lightly brace your abs, and gently shift your hips forward until you feel a clean stretch at the front of your back hip.",
+            "Hold 30 seconds breathing smooth, then slowly switch legs.",
+        ],
+        "timers": [{"label": "30s / Side", "sec": 30, "sub": "Kneeling hip flexor — pad back knee, torso tall"}],
+    },
+    {
+        "title": "Seated Hamstring Stretch",
+        "badge": "30 SEC / SIDE • MAT",
+        "badge_tone": "calm",
+        "icon": "stretch_hamstring",
+        "sets": ["Left Side", "Right Side"],
+        "cues": [
+            "Sit upright on your mat with one leg extended straight out and the other foot tucked lightly against your inner thigh (or both legs straight with soft knees).",
+            "Keep your back flat and hinge forward from your hips, sliding your hands toward your shin or ankle until you feel mild hamstring tension.",
+            "Never round your back or bounce — hold 30 seconds breathing steadily, then switch legs.",
+        ],
+        "timers": [{"label": "30s / Side", "sec": 30, "sub": "Seated hamstring — flat back, hinge from hips"}],
+    },
+    {
+        "title": "Double Knee-to-Chest",
+        "badge": "40 SEC HOLD • MAT",
+        "badge_tone": "calm",
+        "icon": "stretch_knee_chest",
+        "cues": [
+            "Lie flat on your back on the mat and bring both knees slowly up toward your chest.",
+            "Wrap your hands gently around your shins or behind your thighs and draw your knees in until your lower back melts into the mat.",
+            "Keep your head and shoulders relaxed on the floor and take slow exhales for 40 seconds.",
+        ],
+        "timers": [{"label": "40s Hold", "sec": 40, "sub": "Double knee-to-chest — let lower back relax"}],
+    },
+    {
+        "title": "Seated Butterfly Stretch",
+        "badge": "40 SEC • RISE SLOWLY",
+        "badge_tone": "calm",
+        "icon": "stretch_butterfly",
+        "cues": [
+            "Sit tall on your mat, bring the soles of your feet together, and let your knees drop comfortably out to the sides.",
+            "Hold your ankles or feet lightly, lengthen your spine upward, and hinge slightly forward only if you want a deeper inner-thigh stretch.",
+            "Breathe slow for 40 seconds — pause sitting upright for 10 seconds before standing slowly off the mat.",
+        ],
+        "timers": [{"label": "40s Finish", "sec": 40, "sub": "Seated butterfly — sit tall, rise slowly at end"}],
     },
 ]
 
@@ -431,10 +684,10 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
         }
         return cards, grp
 
-    if "full-body stretching" in low or "12-stretch" in low:
-        cards = [_attach_meta(b, row, group_action=True) for b in STRETCH_12_BLOCKS]
+    if "full-body stretching" in low or "12-stretch" in low or (low in ("stretching", "stretch") and dur >= 10):
+        cards = [_attach_meta(b, row, group_action=True) for b in STRETCH_12_POSES]
         grp = {
-            "label": f"Full-Body Stretching ({dur} min)",
+            "label": f"Full-Body Stretching ({dur} min • 12 Stretches)",
             "raw_activity": raw,
             "duration_min": float(row.get("duration_min") or 12),
             "planned_id": row.get("planned_id"),
@@ -445,28 +698,25 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
     if "warm-up" in low or "warm up" in low or "warmup" in low:
         card = {
             "title": "Warm-Up Stretch",
-            "badge": f"{dur} MIN • MOBILITY",
+            "badge": f"{dur} MIN • 6 GUIDED MOVES",
             "badge_tone": "calm",
             "icon": "warmup",
-            "cues": [
-                "Arm circles (forward & back), shoulder rolls, gentle neck tilts",
-                "Easy torso twists & bodyweight squats to wake up hips and shoulders",
-            ],
-            "timers": [{"label": f"{dur}:00 Warm-Up", "sec": max(30, dur * 60), "sub": "Easy pace — wake up shoulders, chest & hips"}],
+            "full_width": True,
+            "subtitle": "Move smoothly through all 6 dynamic stretches in order to wake up your neck, shoulders, torso, hips, and knees — never bounce or force a joint.",
+            "substeps": WARMUP_STRETCH_STEPS,
+            "timers": [{"label": f"{dur}:00 Full Warm-Up", "sec": max(30, dur * 60), "sub": "Complete all 6 warm-up stretches at a smooth, easy pace"}],
         }
     elif low == "stretching" or ("stretch" in low and "cooldown" not in low and "cool-down" not in low and "cool down" not in low):
         card = {
-            "title": raw if raw.lower() != "stretching" else "Stretching",
-            "badge": f"{dur} MIN • FLEXIBILITY",
+            "title": raw if raw.lower() != "stretching" else "Guided Stretching",
+            "badge": f"{dur} MIN • 5 GUIDED STRETCHES",
             "badge_tone": "calm",
             "icon": "stretch_standing",
-            "cues": [
-                "Hold each stretch 25–30 seconds per side — gentle tension, never bounce",
-                "Slow exhales into every hold: neck, shoulders, chest, hips, and hamstrings",
-            ],
+            "full_width": True,
+            "subtitle": "Hold each stretch steady at mild, comfortable tension — exhale slowly into every hold, never bounce, and stand up slowly after Child's Pose.",
+            "substeps": COOLDOWN_STRETCH_STEPS,
             "timers": [
-                {"label": "30s / Side", "sec": 30, "sub": "Hold steady — relax into the stretch", "primary": True},
-                {"label": f"{dur}:00 Stretch", "sec": max(30, dur * 60), "sub": "Full stretching block"},
+                {"label": f"{dur}:00 Full Stretch", "sec": max(30, dur * 60), "sub": "Complete all 5 guided stretches with slow exhales"},
             ],
         }
     elif "bird dog" in low or "birddog" in low:
@@ -853,17 +1103,14 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
     elif "cooldown" in low or "cool-down" in low or "cool down" in low:
         card = {
             "title": "Cooldown Stretch",
-            "badge": f"{dur} MIN TOTAL • RECOVERY",
+            "badge": f"{dur} MIN • 5 GUIDED STRETCHES",
             "badge_tone": "calm",
             "icon": "cooldown",
-            "cues": [
-                "Cross-Body Shoulder (30s/side) & Standing Quad or Calf (30s/side)",
-                "Child's Pose on mat (45s) — slow deep exhales, rise slowly at the end",
-            ],
+            "full_width": True,
+            "subtitle": "Hold each stretch steady at mild, comfortable tension — exhale slowly into every hold, never bounce, and stand up slowly after Child's Pose.",
+            "substeps": COOLDOWN_STRETCH_STEPS,
             "timers": [
-                {"label": "30s", "sec": 30, "sub": "Hold steady — gentle stretch only"},
-                {"label": "45s", "sec": 45, "sub": "Child's Pose — breathe deep and unwind"},
-                {"label": f"{dur}:00 Total", "sec": max(30, dur * 60), "sub": "Full cooldown stretch"},
+                {"label": f"{dur}:00 Full Cooldown", "sec": max(30, dur * 60), "sub": "Complete all 5 recovery stretches with slow exhales"},
             ],
         }
     elif "yoga" in low:
