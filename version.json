@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.26.5",
+  "version": "2026.12.26.6",
   "released": "2026-12-26",
-  "summary": "Upgraded 14 more Visual Guide exercise illustrations to razor-sharp HD WebP (all remaining stretches, 8 of 9 strength/core moves, plus Warrior II & Bridge yoga poses) with cache-busting."
+  "summary": "Full-app Coach integration: Coach can now read & edit your Meal Plan (and permanent meals), build interactive grocery checklists (push to Home Assistant or copy), inspect & edit your Workout Calendar, log water/weight/BP/blood sugar/sleep/meds in one tap, and propose updated daily goals."
 }

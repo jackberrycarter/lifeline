@@ -8,6 +8,25 @@
 
 ---
 
+## `2026.12.26.6` — Full-App Coach Integration (Meal Plan, Groceries, Workouts, Health Logging & Goals)
+
+### Plain-English Highlights
+- **Coach is now wired into the whole app — still 100% confirm-before-saving:** Every action pops up a clean interactive card right in chat so nothing changes until you tap confirm.
+- **Meal Plan & Permanent Meals:** Ask Coach to inspect your week, swap a dinner, build a full meal-prep week, or add/skip permanent meals. The preview card shows what's being replaced plus **projected daily calorie/protein/carb/fat/sodium totals** against your goals before you tap **Apply to Meal Plan**.
+- **Interactive Grocery Checklists:** Ask Coach to pull groceries from your Meal Plan (or add one-off items). Produce and condiments simplify automatically, items already on your connected Home Assistant shopping list start unchecked, you can uncheck anything you already have at home, and then tap **Send to Shopping List** — or **Copy checked** if you don't use Home Assistant.
+- **Workout Calendar Editing:** Coach can now read your scheduled workouts and propose adding, swapping, replacing, or removing specific exercises or days with a 1-tap preview card.
+- **Quick Health Logging:** Tell Coach your morning check-in in plain English (*"weighed 215, drank 32 oz water, BP 122/78, took my meds"*) and he batches everything (water, weight, blood pressure, blood sugar/A1C, sleep, medications) into one checkable **Save to Lifeline** card.
+- **On-Demand Goal Updates:** Coach can propose updated daily calorie, macro, sodium, and water targets anytime (not just during initial intake).
+- **Bug fix:** Fixed a bug where logging exercises through Coach misread the user's latest body weight tuple.
+
+### Technical Details (For AI Assistants)
+- **Files changed:** `server.py`, `static/index.html`, `version.json`, `WHATS-NEW.md`.
+- **New Coach tools:** `get_meal_plan`, `propose_meal_plan`, `propose_shopping_list`, `get_workout_plan`, `edit_workout_calendar`, `get_health_details`, `propose_health_log`, `propose_targets` (`get_workout_plan`, `edit_workout_calendar`, `get_health_details`, and `propose_health_log` are also enabled in Workout-only mode).
+- **New Coach apply endpoints:** `POST /api/coach/apply-meal-plan`, `POST /api/coach/apply-shopping-list`, `POST /api/coach/apply-workout-calendar`, `POST /api/coach/apply-health-log` (plus `water_oz` support in `/api/coach/apply-targets` and all new card kinds supported in `/api/coach/dismiss`).
+- **No schema changes:** Uses existing SQLite tables and `coach_messages` JSON payloads.
+
+---
+
 ## `2026.12.26.5` — HD Exercise Art (Batch 2: All Stretches + Strength/Core + Yoga)
 
 ### Plain-English Highlights

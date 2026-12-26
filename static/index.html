@@ -423,6 +423,23 @@
   .coach-checks li{padding:3px 0 3px 22px; position:relative}
   .coach-checks li::before{position:absolute; left:0; font-weight:700}
   .coach-checks li.ok::before{content:'✓'; color:var(--accent2)}
+  .coach-plan-row{display:flex; gap:10px; align-items:flex-start; padding:7px 0; border-bottom:1px solid var(--border); font-size:0.94rem; line-height:1.35}
+  .coach-plan-row input[type=checkbox]{margin-top:3px; flex:0 0 auto; width:16px; height:16px}
+  .coach-plan-row .pr-body{flex:1; min-width:0}
+  .coach-plan-row .pr-meta{font-size:0.82rem; color:var(--muted); margin-top:2px}
+  .coach-badge{display:inline-block; font-size:0.72rem; font-weight:700; text-transform:uppercase; padding:1px 6px; border-radius:6px; background:var(--panel); border:1px solid var(--border); color:var(--accent2); margin-right:6px; vertical-align:middle}
+  .coach-badge.warn{color:var(--warn); border-color:var(--warn)}
+  .coach-badge.muted{color:var(--muted)}
+  .coach-day-totals{margin-top:8px; padding:8px 10px; border-radius:8px; background:var(--panel); border:1px solid var(--border); font-size:0.84rem}
+  .coach-day-totals .dt-head{font-weight:700; font-size:0.76rem; text-transform:uppercase; color:var(--muted); margin-bottom:4px}
+  .coach-day-totals .dt-line{display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:2px 0}
+  .coach-shop-grid{display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:4px 12px; margin:6px 0}
+  .coach-shop-item{display:flex; gap:8px; align-items:center; padding:5px 6px; border-radius:6px; font-size:0.92rem; cursor:pointer}
+  .coach-shop-item:hover{background:var(--panel)}
+  .coach-shop-item input[type=checkbox]{width:16px; height:16px; flex:0 0 auto}
+  .coach-shop-item.onlist{opacity:0.65}
+  .coach-mini-links{font-size:0.8rem; color:var(--muted); display:flex; gap:10px; margin-bottom:6px}
+  .coach-mini-links a{color:var(--accent2); cursor:pointer; text-decoration:underline}
   .coach-checks li.warn::before{content:'!'; color:var(--warn); left:5px}
   .coach-checks li.info::before{content:'i'; color:var(--accent); left:5px}
   /* ---- desktop widescreen (16:9) ---- */
@@ -829,10 +846,10 @@
       <div class="coach-input-row" id="coachInputRow">
         <button class="secondary coach-cam" id="coachCamBtn" title="Snap a nutrition label">📷</button>
         <input type="file" id="coachCamInput" accept="image/*" class="hidden">
-        <textarea id="coachInput" rows="1" placeholder="Tell your coach anything, or ask for a workout…"></textarea>
+        <textarea id="coachInput" rows="1" placeholder="Ask Coach anything — log food, plan meals, build groceries, edit workouts, log weight/water/BP…"></textarea>
         <button id="coachSendBtn">Send</button>
       </div>
-      <div class="coach-hint" id="coachFooterHint">📷 Snap a nutrition label or ask for a workout plan. Runs on your own computer, so replies can take up to 30 seconds. Nothing is logged or scheduled until you tap a button.</div>
+      <div class="coach-hint" id="coachFooterHint">📷 Snap a nutrition label or ask Coach to log meals &amp; health stats, edit your Meal Plan or Workout Calendar, build a grocery checklist, or update goals — nothing saves until you tap confirm.</div>
     </div>
   </div>
 
@@ -5588,15 +5605,22 @@ function drawCoach(thinkingText){
       ? '<div class="empty">Meet your workout coach. Tap <b>Start my intake</b> for a quick 4-question check-in (your focus, gear, schedule, and any injuries) — or tap <b>Skip intake</b> above to ask for a core routine right away.</div>'
       : '<div class="empty">Meet your coach. Tap <b>Start my intake</b> to set up nutrition + workout coaching — or tap <b>Workout-only mode</b> above if you just want workouts and core coaching with zero calorie tracking.</div>');
   }
+  const COACH_CARD_TYPES = new Set([
+    'log_proposal', 'exercise_proposal', 'targets', 'workout_plan',
+    'meal_plan_proposal', 'shopping_list_proposal',
+    'workout_plan_proposal', 'health_log_proposal',
+  ]);
   st.messages.forEach(m => {
-    if(m.kind === 'log_proposal' || m.kind === 'exercise_proposal' || m.kind === 'targets' || m.kind === 'workout_plan'){
+    if(COACH_CARD_TYPES.has(m.kind)){
       if(m.text) parts.push(`<div class="chat-msg assistant">${esc(m.text)}</div>`);
-      parts.push(
-        m.kind === 'targets' ? coachTargetsCard(m)
-        : m.kind === 'exercise_proposal' ? coachExerciseCard(m)
-        : m.kind === 'workout_plan' ? coachWorkoutPlanCard(m)
-        : coachLogCard(m)
-      );
+      if(m.kind === 'targets') parts.push(coachTargetsCard(m));
+      else if(m.kind === 'exercise_proposal') parts.push(coachExerciseCard(m));
+      else if(m.kind === 'workout_plan') parts.push(coachWorkoutPlanCard(m));
+      else if(m.kind === 'meal_plan_proposal') parts.push(coachMealPlanCard(m));
+      else if(m.kind === 'shopping_list_proposal') parts.push(coachShoppingCard(m));
+      else if(m.kind === 'workout_plan_proposal') parts.push(coachWorkoutCalCard(m));
+      else if(m.kind === 'health_log_proposal') parts.push(coachHealthLogCard(m));
+      else parts.push(coachLogCard(m));
       return;
     }
     if(!m.text || /^\(.*\)$/.test(m.text.trim()) && m.role === 'user') return; // internal nudges
@@ -5612,6 +5636,10 @@ function drawCoach(thinkingText){
   host.querySelectorAll('[data-coach-log]').forEach(el => wireCoachLogCard(el));
   host.querySelectorAll('[data-coach-ex]').forEach(el => wireCoachExerciseCard(el));
   host.querySelectorAll('[data-coach-wplan]').forEach(el => wireCoachWorkoutPlanCard(el));
+  host.querySelectorAll('[data-coach-mealplan]').forEach(el => wireCoachMealPlanCard(el));
+  host.querySelectorAll('[data-coach-shop]').forEach(el => wireCoachShoppingCard(el));
+  host.querySelectorAll('[data-coach-wcal]').forEach(el => wireCoachWorkoutCalCard(el));
+  host.querySelectorAll('[data-coach-hlog]').forEach(el => wireCoachHealthLogCard(el));
   host.querySelectorAll('[data-coach-apply]').forEach(b => b.addEventListener('click', () => coachApplyTargets(+b.dataset.coachApply)));
   host.querySelectorAll('[data-coach-dismiss]').forEach(b => b.addEventListener('click', () => coachDismiss(+b.dataset.coachDismiss)));
   host.scrollTop = host.scrollHeight;
@@ -5799,16 +5827,271 @@ function wireCoachWorkoutPlanCard(el){
   });
 }
 
+function coachFmtDate(iso){
+  if(!iso) return '';
+  try{
+    const d = new Date(iso + 'T12:00:00');
+    return d.toLocaleDateString(undefined, {weekday:'short', month:'short', day:'numeric'});
+  }catch(_){ return iso; }
+}
+
+function coachMealPlanCard(m){
+  const p = m.payload || {};
+  const items = p.items || [], removes = p.remove || [], standing = p.standing || [];
+  const pending = p.status === 'pending';
+  if(!pending){
+    const label = p.status === 'applied'
+      ? `✓ Applied to Meal Plan (${p.applied_count || (items.length + removes.length + standing.length)} change${(p.applied_count || 1) === 1 ? '' : 's'})`
+      : 'Dismissed';
+    return `<div class="coach-cardbox done"><div class="cb-title">${esc(p.title || 'Meal Plan update')}</div><div class="coach-status">${label}</div></div>`;
+  }
+  const rows = [];
+  items.forEach((it, i) => {
+    const rep = (it.replaces && it.replaces.length)
+      ? `<div class="pr-meta">Replaces: ${esc(it.replaces.join(', '))}</div>` : '';
+    const ingNote = (it.ingredients && it.ingredients.length) ? ` · ${it.ingredients.length} ingredients` : '';
+    rows.push(`<label class="coach-plan-row">
+      <input type="checkbox" data-mp-item="${i}" checked>
+      <div class="pr-body">
+        <div><span class="coach-badge">${esc(it.meal)}</span><strong>${esc(coachFmtDate(it.date))}</strong> — ${esc(it.name)}</div>
+        <div class="pr-meta">${Math.round(it.calories||0)} kcal · P ${Math.round(it.protein||0)}g · C ${Math.round(it.carbs||0)}g · F ${Math.round(it.fat||0)}g · Na ${Math.round(it.sodium||0)}mg${ingNote}</div>
+        ${rep}
+      </div>
+    </label>`);
+  });
+  removes.forEach((rm, i) => {
+    rows.push(`<label class="coach-plan-row">
+      <input type="checkbox" data-mp-rem="${i}" checked>
+      <div class="pr-body">
+        <div><span class="coach-badge warn">Remove</span><strong>${esc(coachFmtDate(rm.date))}</strong> (${esc(rm.meal)})${rm.name ? ' — ' + esc(rm.name) : ''}</div>
+      </div>
+    </label>`);
+  });
+  standing.forEach((op, i) => {
+    const desc = op.action === 'add'
+      ? `Add permanent ${op.meal}: ${op.name} (${Math.round(op.calories||0)} kcal · P ${Math.round(op.protein||0)}g)`
+      : op.action === 'skip'
+        ? `Skip permanent ${op.meal || 'meal'} (${op.name || ''}) on ${coachFmtDate(op.date)}`
+        : `Remove permanent ${op.meal || 'meal'} (${op.name || ''})`;
+    rows.push(`<label class="coach-plan-row">
+      <input type="checkbox" data-mp-st="${i}" checked>
+      <div class="pr-body"><div><span class="coach-badge">Permanent</span>${esc(desc)}</div></div>
+    </label>`);
+  });
+  const sums = p.day_summaries || [], g = p.goals || {};
+  const sumHtml = sums.length ? `<div class="coach-day-totals">
+    <div class="dt-head">Projected daily totals${g.calories ? ` (goal ${g.calories} kcal · P ${g.protein}g · Na ${g.sodium}mg)` : ''}</div>
+    ${sums.map(ds => `<div class="dt-line"><strong>${esc(coachFmtDate(ds.date))}</strong><span>${ds.calories} kcal · P ${ds.protein}g · C ${ds.carbs}g · F ${ds.fat}g · Na ${ds.sodium}mg</span></div>`).join('')}
+  </div>` : '';
+  return `<div class="coach-cardbox" data-coach-mealplan="${m.id}">
+    <div class="cb-title">📅 ${esc(p.title || 'Meal Plan update')}</div>
+    ${rows.join('')}
+    ${sumHtml}
+    <div class="coach-card-row">
+      <button data-do-mp>Apply to Meal Plan</button>
+      <button class="secondary" data-coach-dismiss="${m.id}">Not now</button>
+    </div>
+  </div>`;
+}
+
+function wireCoachMealPlanCard(el){
+  const id = +el.dataset.coachMealplan;
+  el.querySelector('[data-do-mp]').addEventListener('click', async (ev) => {
+    const include_items = [...el.querySelectorAll('[data-mp-item]:checked')].map(c => +c.dataset.mpItem);
+    const include_removes = [...el.querySelectorAll('[data-mp-rem]:checked')].map(c => +c.dataset.mpRem);
+    const include_standing = [...el.querySelectorAll('[data-mp-st]:checked')].map(c => +c.dataset.mpSt);
+    if(!include_items.length && !include_removes.length && !include_standing.length){
+      toast('Nothing selected'); return;
+    }
+    ev.target.disabled = true;
+    try{
+      await coachPost('/api/coach/apply-meal-plan', {message_id: id, include_items, include_removes, include_standing});
+      toast('Meal Plan updated');
+      await renderCoach();
+      if(typeof renderPlanWeek === 'function') renderPlanWeek().catch(()=>{});
+      if(typeof renderStandingMealsCard === 'function') renderStandingMealsCard().catch(()=>{});
+    }catch(err){ toast(err.message); ev.target.disabled = false; }
+  });
+}
+
+function coachShoppingCard(m){
+  const p = m.payload || {}, items = p.items || [];
+  const pending = p.status === 'pending';
+  if(!pending){
+    const label = p.status === 'applied'
+      ? `✓ Sent ${p.added || 0} item${p.added === 1 ? '' : 's'} to Shopping List` + (p.skipped ? ` (${p.skipped} already on list)` : '')
+      : 'Dismissed';
+    return `<div class="coach-cardbox done"><div class="cb-title">🛒 ${esc(p.title || 'Shopping list')}</div><div class="coach-status">${label}</div></div>`;
+  }
+  const grid = items.map((it, i) => `
+    <label class="coach-shop-item ${it.already_on_list ? 'onlist' : ''}">
+      <input type="checkbox" data-sh-i="${i}" ${it.already_on_list ? '' : 'checked'}>
+      <span>${esc(it.label)}${it.already_on_list ? ' <span class="coach-badge muted">on list</span>' : ''}</span>
+    </label>`).join('');
+  return `<div class="coach-cardbox" data-coach-shop="${m.id}">
+    <div class="cb-title">🛒 ${esc(p.title || 'Shopping list')}</div>
+    <div class="coach-mini-links">
+      <span>Uncheck anything you already have:</span>
+      <a data-sh-all>Select all</a>
+      <a data-sh-none>Clear all</a>
+    </div>
+    <div class="coach-shop-grid">${grid}</div>
+    <div class="coach-card-row">
+      ${p.ha_configured ? '<button data-do-shop>Send to Shopping List</button>' : ''}
+      <button class="${p.ha_configured ? 'secondary' : ''}" data-copy-shop>Copy checked</button>
+      <button class="secondary" data-coach-dismiss="${m.id}">Not now</button>
+    </div>
+  </div>`;
+}
+
+function wireCoachShoppingCard(el){
+  const id = +el.dataset.coachShop;
+  const msg = coachState.messages.find(m => m.id === id);
+  const items = (msg && msg.payload && msg.payload.items) || [];
+  const sendBtn = el.querySelector('[data-do-shop]');
+  const updateCount = () => {
+    const n = el.querySelectorAll('[data-sh-i]:checked').length;
+    if(sendBtn) sendBtn.textContent = n ? `Send ${n} item${n === 1 ? '' : 's'} to Shopping List` : 'Send to Shopping List';
+  };
+  el.querySelectorAll('[data-sh-i]').forEach(c => c.addEventListener('change', updateCount));
+  el.querySelector('[data-sh-all]').addEventListener('click', () => {
+    el.querySelectorAll('[data-sh-i]').forEach(c => { c.checked = true; }); updateCount();
+  });
+  el.querySelector('[data-sh-none]').addEventListener('click', () => {
+    el.querySelectorAll('[data-sh-i]').forEach(c => { c.checked = false; }); updateCount();
+  });
+  updateCount();
+  el.querySelector('[data-copy-shop]').addEventListener('click', async () => {
+    const lines = [...el.querySelectorAll('[data-sh-i]:checked')].map(c => items[+c.dataset.shI].label);
+    if(!lines.length){ toast('Nothing selected'); return; }
+    try{ await navigator.clipboard.writeText(lines.join('\n')); toast(`Copied ${lines.length} items`); }
+    catch(_){ toast('Could not copy to clipboard'); }
+  });
+  if(sendBtn){
+    sendBtn.addEventListener('click', async (ev) => {
+      const include = [...el.querySelectorAll('[data-sh-i]:checked')].map(c => +c.dataset.shI);
+      if(!include.length){ toast('Nothing selected'); return; }
+      ev.target.disabled = true;
+      try{
+        const r = await coachPost('/api/coach/apply-shopping-list', {message_id: id, include});
+        toast(`Added ${r.added} to Shopping List` + (r.skipped ? ` (${r.skipped} already there)` : ''));
+        await renderCoach();
+      }catch(err){ toast(err.message); ev.target.disabled = false; }
+    });
+  }
+}
+
+function coachWorkoutCalCard(m){
+  const p = m.payload || {}, days = p.days || [], removes = p.remove || [];
+  const pending = p.status === 'pending';
+  if(!pending){
+    const label = p.status === 'applied'
+      ? `✓ Applied to Workout Calendar (${p.applied_count || days.length} change${(p.applied_count || 1) === 1 ? '' : 's'})`
+      : 'Dismissed';
+    return `<div class="coach-cardbox done"><div class="cb-title">🏋️ ${esc(p.title || 'Workout Calendar update')}</div><div class="coach-status">${label}${p.status === 'applied' ? ' · <a href="#" data-open-wg style="color:var(--accent); font-weight:700">Open Visual Guide →</a>' : ''}</div></div>`;
+  }
+  const rows = [];
+  removes.forEach((rm, i) => {
+    const txt = rm.activity === '*' ? `Clear all exercises on ${coachFmtDate(rm.date)}` : `${coachFmtDate(rm.date)} — ${rm.activity}`;
+    rows.push(`<label class="coach-plan-row">
+      <input type="checkbox" data-wc-rem="${i}" checked>
+      <div class="pr-body"><span class="coach-badge warn">Remove</span>${esc(txt)}</div>
+    </label>`);
+  });
+  days.forEach((day, i) => {
+    const tag = day.replace_day && day.existing_count ? `<span class="coach-badge warn">Replaces ${day.existing_count} item${day.existing_count === 1 ? '' : 's'}</span>` : `<span class="coach-badge">Add</span>`;
+    const list = (day.items || []).map(it => {
+      const tm = it.time ? `${it.time} · ` : '';
+      return `<div class="pr-meta">• ${esc(tm)}${esc(it.activity)} (${Math.round(it.duration_min || 0)} min)</div>`;
+    }).join('');
+    rows.push(`<label class="coach-plan-row">
+      <input type="checkbox" data-wc-day="${i}" checked>
+      <div class="pr-body"><div>${tag}<strong>${esc(coachFmtDate(day.date))}</strong></div>${list}</div>
+    </label>`);
+  });
+  return `<div class="coach-cardbox" data-coach-wcal="${m.id}">
+    <div class="cb-title">🏋️ ${esc(p.title || 'Workout Calendar update')}</div>
+    ${rows.join('')}
+    <div class="coach-card-row">
+      <button data-do-wc>Apply to Workout Calendar</button>
+      <button class="secondary" data-coach-dismiss="${m.id}">Not now</button>
+    </div>
+  </div>`;
+}
+
+function wireCoachWorkoutCalCard(el){
+  const id = +el.dataset.coachWcal;
+  el.querySelector('[data-do-wc]').addEventListener('click', async (ev) => {
+    const include_days = [...el.querySelectorAll('[data-wc-day]:checked')].map(c => +c.dataset.wcDay);
+    const include_removes = [...el.querySelectorAll('[data-wc-rem]:checked')].map(c => +c.dataset.wcRem);
+    if(!include_days.length && !include_removes.length){ toast('Nothing selected'); return; }
+    ev.target.disabled = true;
+    try{
+      await coachPost('/api/coach/apply-workout-calendar', {message_id: id, include_days, include_removes});
+      toast('Workout Calendar updated');
+      await renderCoach();
+      if(typeof renderWorkoutWeek === 'function') renderWorkoutWeek().catch(()=>{});
+      if(typeof renderHome === 'function') renderHome().catch(()=>{});
+    }catch(err){ toast(err.message); ev.target.disabled = false; }
+  });
+}
+
+function coachHealthLogCard(m){
+  const p = m.payload || {}, entries = p.entries || [];
+  const pending = p.status === 'pending';
+  const icons = {water:'💧', weight:'⚖️', bp:'❤️', glucose:'🩸', sleep:'😴', medication:'💊'};
+  if(!pending){
+    const label = p.status === 'logged'
+      ? `✓ Saved ${p.logged_count || entries.length} health entr${(p.logged_count || entries.length) === 1 ? 'y' : 'ies'}`
+      : 'Dismissed';
+    return `<div class="coach-cardbox done"><div class="cb-title">${esc(entries.map(e => e.label).join(' · '))}</div><div class="coach-status">${label}</div></div>`;
+  }
+  const rows = entries.map((e, i) => `
+    <label class="coach-plan-row">
+      <input type="checkbox" data-hl-i="${i}" checked>
+      <div class="pr-body">
+        <div>${icons[e.kind] || '•'} <strong>${esc(e.label)}</strong></div>
+        <div class="pr-meta">${esc(e.detail || e.date || '')}</div>
+      </div>
+    </label>`).join('');
+  return `<div class="coach-cardbox" data-coach-hlog="${m.id}">
+    <div class="cb-title">Log to Lifeline?</div>
+    ${rows}
+    <div class="coach-card-row">
+      <button data-do-hl>Save to Lifeline</button>
+      <button class="secondary" data-coach-dismiss="${m.id}">Not now</button>
+    </div>
+  </div>`;
+}
+
+function wireCoachHealthLogCard(el){
+  const id = +el.dataset.coachHlog;
+  el.querySelector('[data-do-hl]').addEventListener('click', async (ev) => {
+    const include = [...el.querySelectorAll('[data-hl-i]:checked')].map(c => +c.dataset.hlI);
+    if(!include.length){ toast('Nothing selected'); return; }
+    ev.target.disabled = true;
+    try{
+      await coachPost('/api/coach/apply-health-log', {message_id: id, include});
+      toast('Saved to Lifeline');
+      await renderCoach();
+      if(typeof refreshToday === 'function') refreshToday();
+      if(typeof renderHome === 'function') renderHome().catch(()=>{});
+      if(typeof renderMedicalAll === 'function') renderMedicalAll().catch(()=>{});
+    }catch(err){ toast(err.message); ev.target.disabled = false; }
+  });
+}
+
 function coachTargetsCard(m){
   const p = m.payload || {}, old = p.old || {};
   const row = (label, key, unit) => `<div>${label}</div><div class="old">${old[key] ? Math.round(old[key]) + unit : '—'}</div><div class="new">${Math.round(p[key])}${unit}</div>`;
+  const waterRow = p.water_oz ? row('Water', 'water_oz', ' oz') : '';
   const why = (p.why || []).map(w => `<li>${esc(w)}</li>`).join('');
   const done = p.status !== 'pending';
   return `<div class="coach-cardbox ${done ? 'done' : ''}">
     <div class="cb-title">Your new daily targets</div>
     <div class="coach-targets">
       <div class="h"></div><div class="h" style="text-align:right">Now</div><div class="h" style="text-align:right">New</div>
-      ${row('Calories','calories','')}${row('Protein','protein','g')}${row('Carbs','carbs','g')}${row('Fat','fat','g')}${row('Sodium','sodium','mg')}
+      ${row('Calories','calories','')}${row('Protein','protein','g')}${row('Carbs','carbs','g')}${row('Fat','fat','g')}${row('Sodium','sodium','mg')}${waterRow}
     </div>
     <ul class="coach-why">${why}</ul>
     ${done ? `<div class="coach-status" style="margin-top:8px">${p.status === 'applied' ? '✓ Applied to your goals' : 'Kept your current goals'}</div>`

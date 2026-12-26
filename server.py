@@ -2581,10 +2581,347 @@ def _estimate_met(activity, intensity=None):
     return 5.0
 
 
+COACH_GET_MEAL_PLAN_TOOL = {
+    "name": "get_meal_plan",
+    "description": (
+        "Read the client's Meal Plan calendar (including permanent/standing meals, ingredients, "
+        "and daily calorie/macro/sodium totals vs goals) for a date range (max 14 days). "
+        "Always call this before proposing meal-plan edits or building a shopping list."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "start_date": {"type": "string", "description": "YYYY-MM-DD"},
+            "end_date": {"type": "string", "description": "YYYY-MM-DD"},
+        },
+        "required": ["start_date", "end_date"],
+    },
+}
+
+COACH_PROPOSE_MEAL_PLAN_TOOL = {
+    "name": "propose_meal_plan",
+    "description": (
+        "Show the client a one-tap preview card to add, swap, or remove meals on their Meal Plan "
+        "calendar (or add/skip/remove permanent standing meals). Nothing is saved until they tap Apply. "
+        "Reuse exact saved meal names from get_meal_plan/custom foods whenever possible (the app fills "
+        "exact saved macros and ingredients automatically). For new dinners/recipes, supply realistic "
+        "calories, protein, carbs, fat, sodium, fiber, sugar, ingredients list, and brief instructions."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "title": {
+                "type": "string",
+                "description": "Short headline for the card, e.g. 'Swap Tue dinner to steak' or 'Meal plan for next week'",
+            },
+            "items": {
+                "type": "array",
+                "description": "Planned meals to add or replace",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "date": {"type": "string", "description": "YYYY-MM-DD"},
+                        "meal": {"type": "string", "enum": list(MEALS)},
+                        "name": {"type": "string", "description": "Dish/meal name"},
+                        "replace": {
+                            "type": "boolean",
+                            "description": "If true (default), replaces existing planned meal(s) in that date+meal slot",
+                        },
+                        "calories": {"type": "number"},
+                        "protein": {"type": "number"},
+                        "carbs": {"type": "number"},
+                        "fat": {"type": "number"},
+                        "sodium": {"type": "number"},
+                        "fiber": {"type": "number"},
+                        "sugar": {"type": "number"},
+                        "serving_qty": {"type": "number"},
+                        "serving_unit": {"type": "string"},
+                        "ingredients": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Grocery-ready ingredient lines for 1 serving",
+                        },
+                        "instructions": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Short cooking/prep steps",
+                        },
+                    },
+                    "required": ["date", "meal", "name"],
+                },
+            },
+            "remove": {
+                "type": "array",
+                "description": "Optional planned meals to remove (or standing meals to skip on a date)",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "date": {"type": "string", "description": "YYYY-MM-DD"},
+                        "meal": {"type": "string", "enum": list(MEALS)},
+                        "name": {"type": "string", "description": "Optional meal name to target"},
+                    },
+                    "required": ["date", "meal"],
+                },
+            },
+            "standing": {
+                "type": "array",
+                "description": "Optional permanent/standing meal actions (add, skip a date, or remove)",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "action": {"type": "string", "enum": ["add", "skip", "remove"]},
+                        "standing_id": {"type": "integer", "description": "ID from get_meal_plan for skip/remove"},
+                        "date": {"type": "string", "description": "YYYY-MM-DD when action='skip'"},
+                        "meal": {"type": "string", "enum": list(MEALS)},
+                        "weekdays": {
+                            "type": "string",
+                            "description": "Comma-separated Python weekday numbers 0=Mon..6=Sun, e.g. '0,1,2,3,4,5,6'",
+                        },
+                        "name": {"type": "string"},
+                        "start_date": {"type": "string", "description": "YYYY-MM-DD"},
+                        "calories": {"type": "number"},
+                        "protein": {"type": "number"},
+                        "carbs": {"type": "number"},
+                        "fat": {"type": "number"},
+                        "sodium": {"type": "number"},
+                        "fiber": {"type": "number"},
+                        "sugar": {"type": "number"},
+                        "ingredients": {"type": "array", "items": {"type": "string"}},
+                        "instructions": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["action"],
+                },
+            },
+        },
+        "required": ["title"],
+    },
+}
+
+COACH_PROPOSE_SHOPPING_LIST_TOOL = {
+    "name": "propose_shopping_list",
+    "description": (
+        "Show the client an interactive grocery checklist card to review (uncheck items they already "
+        "have) and push to their connected shopping list or copy to clipboard. Pass start_date + end_date "
+        "to pull and simplify all ingredients from their Meal Plan, and/or pass explicit items to add."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string", "description": "Short label, e.g. 'Groceries for next week'"},
+            "start_date": {"type": "string", "description": "Optional Meal Plan start date YYYY-MM-DD"},
+            "end_date": {"type": "string", "description": "Optional Meal Plan end date YYYY-MM-DD"},
+            "items": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional extra or standalone grocery items, e.g. ['Chicken breast 3 lb', 'Apples']",
+            },
+        },
+    },
+}
+
+COACH_GET_WORKOUT_PLAN_TOOL = {
+    "name": "get_workout_plan",
+    "description": (
+        "Read the client's scheduled Workout Calendar (planned_exercises) and completed workouts "
+        "for a date range (max 14 days), plus their equipment and preferred workout time. "
+        "Always call this before proposing workout calendar edits."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "start_date": {"type": "string", "description": "YYYY-MM-DD"},
+            "end_date": {"type": "string", "description": "YYYY-MM-DD"},
+        },
+        "required": ["start_date", "end_date"],
+    },
+}
+
+COACH_EDIT_WORKOUT_CALENDAR_TOOL = {
+    "name": "edit_workout_calendar",
+    "description": (
+        "Show the client a one-tap preview card to add, swap, replace, or remove exercises on specific "
+        "dates of their Workout Calendar (planned_exercises). Nothing changes until they tap Apply."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string", "description": "Short headline, e.g. 'Swap Wed exercise' or 'Adjust Thu cardio'"},
+            "days": {
+                "type": "array",
+                "description": "Workout days to add or replace",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "date": {"type": "string", "description": "YYYY-MM-DD"},
+                        "replace_day": {
+                            "type": "boolean",
+                            "description": "If true, replaces all planned exercises on this date with items below",
+                        },
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "time": {"type": "string", "description": "HH:MM (24h), e.g. '08:30'"},
+                                    "activity": {"type": "string", "description": "Exercise name with concrete sets x reps"},
+                                    "duration_min": {"type": "number"},
+                                    "notes": {"type": "string"},
+                                },
+                                "required": ["activity", "duration_min"],
+                            },
+                        },
+                    },
+                    "required": ["date", "items"],
+                },
+            },
+            "remove": {
+                "type": "array",
+                "description": "Optional planned exercises to remove (use activity='*' to clear a whole day)",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "integer", "description": "Optional planned_exercises id"},
+                        "date": {"type": "string", "description": "YYYY-MM-DD"},
+                        "activity": {"type": "string", "description": "Exercise name (or '*' to clear the whole date)"},
+                    },
+                },
+            },
+        },
+        "required": ["title"],
+    },
+}
+
+COACH_GET_HEALTH_DETAILS_TOOL = {
+    "name": "get_health_details",
+    "description": (
+        "Read the client's recent weight entries, daily water intake, blood pressure readings, "
+        "blood sugar/A1C entries, sleep logs, medications list + recent doses, and current goals/conditions."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "days": {"type": "integer", "description": "7 to 90, default 14"},
+        },
+    },
+}
+
+COACH_PROPOSE_HEALTH_LOG_TOOL = {
+    "name": "propose_health_log",
+    "description": (
+        "Show the client a one-tap confirmation card to log one or more health entries: "
+        "water intake, weight, blood pressure, blood sugar/A1C, sleep, or medication doses. "
+        "Nothing is saved until they tap Save."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "water": {
+                "type": "object",
+                "properties": {
+                    "date": {"type": "string", "description": "YYYY-MM-DD, default today"},
+                    "oz": {"type": "number", "description": "Fluid ounces"},
+                    "mode": {"type": "string", "enum": ["add", "set"], "description": "add (default) adds to day total; set replaces day total"},
+                },
+                "required": ["oz"],
+            },
+            "weight": {
+                "type": "object",
+                "properties": {
+                    "date": {"type": "string", "description": "YYYY-MM-DD, default today"},
+                    "lb": {"type": "number", "description": "Weight in pounds"},
+                },
+                "required": ["lb"],
+            },
+            "bp": {
+                "type": "object",
+                "properties": {
+                    "date": {"type": "string", "description": "YYYY-MM-DD, default today"},
+                    "time": {"type": "string", "description": "HH:MM (24h)"},
+                    "systolic": {"type": "integer"},
+                    "diastolic": {"type": "integer"},
+                    "pulse": {"type": "integer"},
+                    "notes": {"type": "string"},
+                },
+                "required": ["systolic", "diastolic"],
+            },
+            "glucose": {
+                "type": "object",
+                "properties": {
+                    "date": {"type": "string", "description": "YYYY-MM-DD, default today"},
+                    "time": {"type": "string", "description": "HH:MM (24h)"},
+                    "reading_mgdl": {"type": "number"},
+                    "a1c_pct": {"type": "number"},
+                    "context": {"type": "string", "description": "e.g. fasting, pre-meal, post-meal, bedtime, lab"},
+                    "notes": {"type": "string"},
+                },
+            },
+            "sleep": {
+                "type": "object",
+                "properties": {
+                    "date": {"type": "string", "description": "YYYY-MM-DD, default today"},
+                    "duration_hours": {"type": "number"},
+                    "bedtime": {"type": "string"},
+                    "wake_time": {"type": "string"},
+                    "quality": {"type": "string", "enum": ["poor", "fair", "good", "great"]},
+                    "notes": {"type": "string"},
+                },
+                "required": ["duration_hours"],
+            },
+            "medications": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "date": {"type": "string", "description": "YYYY-MM-DD, default today"},
+                        "time": {"type": "string", "description": "HH:MM (24h)"},
+                        "name": {"type": "string"},
+                        "dosage": {"type": "string"},
+                        "notes": {"type": "string"},
+                    },
+                    "required": ["name"],
+                },
+            },
+        },
+    },
+}
+
+COACH_PROPOSE_TARGETS_TOOL = {
+    "name": "propose_targets",
+    "description": (
+        "Show the client a one-tap comparison card to update their daily nutrition and water goals "
+        "(calories, protein, carbs, fat, sodium, optional water_oz). Nothing changes until they tap Apply."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "calories": {"type": "number"},
+            "protein": {"type": "number"},
+            "carbs": {"type": "number"},
+            "fat": {"type": "number"},
+            "sodium": {"type": "number"},
+            "water_oz": {"type": "number"},
+            "why": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "2-4 short bullet reasons for these target numbers",
+            },
+        },
+        "required": ["calories", "protein", "carbs", "fat", "sodium"],
+    },
+}
+
 COACH_ACTIVE_TOOLS = [
     COACH_LOG_FOOD_TOOL,
     COACH_LOG_EXERCISE_TOOL,
     COACH_PROPOSE_WORKOUT_TOOL,
+    COACH_GET_WORKOUT_PLAN_TOOL,
+    COACH_EDIT_WORKOUT_CALENDAR_TOOL,
+    COACH_GET_MEAL_PLAN_TOOL,
+    COACH_PROPOSE_MEAL_PLAN_TOOL,
+    COACH_PROPOSE_SHOPPING_LIST_TOOL,
+    COACH_GET_HEALTH_DETAILS_TOOL,
+    COACH_PROPOSE_HEALTH_LOG_TOOL,
+    COACH_PROPOSE_TARGETS_TOOL,
     COACH_GET_PROGRESS_TOOL,
     COACH_GET_FOOD_LOG_TOOL,
     COACH_REMEMBER_TOOL,
@@ -2594,16 +2931,33 @@ COACH_ACTIVE_TOOLS = [
 COACH_FITNESS_ACTIVE_TOOLS = [
     COACH_LOG_EXERCISE_TOOL,
     COACH_PROPOSE_WORKOUT_TOOL,
+    COACH_GET_WORKOUT_PLAN_TOOL,
+    COACH_EDIT_WORKOUT_CALENDAR_TOOL,
+    COACH_GET_HEALTH_DETAILS_TOOL,
+    COACH_PROPOSE_HEALTH_LOG_TOOL,
     COACH_GET_PROGRESS_TOOL,
     COACH_REMEMBER_TOOL,
     COACH_SWITCH_MODE_TOOL,
 ]
 
+COACH_CARD_KINDS = (
+    "log_proposal",
+    "exercise_proposal",
+    "targets",
+    "workout_plan",
+    "meal_plan_proposal",
+    "shopping_list_proposal",
+    "workout_plan_proposal",
+    "health_log_proposal",
+)
+
 COACH_RULES = (
     "RULES (never break these):\n"
-    "- Never invent numbers. Only quote numbers that appear in the client file, snapshot, or a "
-    "tool result. If you need data you don't have, call a tool; if it isn't tracked, say so.\n"
-    "- Never state calories or macros for a food from memory. To log food, call log_food.\n"
+    "- Never invent tracked stats or past log numbers. Only quote numbers that appear in the client "
+    "file, snapshot, or a tool result. If you need data you don't have, call a tool; if it isn't tracked, say so.\n"
+    "- Never state calories or macros for a food the client already ate from memory — call log_food. "
+    "(For brand-new recipes you propose inside propose_meal_plan, supply realistic macros and ingredients; "
+    "for any saved/usual meal, use its exact saved name so the app fills exact database numbers.)\n"
     "- Never frame food as a reward for exercise or as something earned.\n"
     "- No medication changes, dosing, or handling low blood sugar. For those, or anything "
     "alarming (BP 180/120 or higher, chest pain, very high or low sugars, fainting), tell them "
@@ -2745,6 +3099,41 @@ def _coach_history_for_model(rows):
             add(
                 "user",
                 f"(App note: the app showed a log card for {p.get('meal', '')} with {names}. "
+                f"Status: {p.get('status', 'pending')}.)",
+            )
+        elif m["kind"] == "exercise_proposal":
+            acts = ", ".join(i.get("activity", "?") for i in p.get("items", []))
+            add(
+                "user",
+                f"(App note: the app showed a workout log card for {p.get('date', '')} with {acts}. "
+                f"Status: {p.get('status', 'pending')}.)",
+            )
+        elif m["kind"] == "meal_plan_proposal":
+            cnt = len(p.get("items") or []) + len(p.get("remove") or []) + len(p.get("standing") or [])
+            add(
+                "user",
+                f"(App note: the app showed a Meal Plan proposal card '{p.get('title', 'Meal plan')}' "
+                f"with {cnt} change(s). Status: {p.get('status', 'pending')}.)",
+            )
+        elif m["kind"] == "shopping_list_proposal":
+            cnt = len(p.get("items") or [])
+            add(
+                "user",
+                f"(App note: the app showed a Shopping List card '{p.get('title', 'Shopping list')}' "
+                f"with {cnt} item(s). Status: {p.get('status', 'pending')}.)",
+            )
+        elif m["kind"] == "workout_plan_proposal":
+            cnt = sum(len(d.get("items") or []) for d in (p.get("days") or [])) + len(p.get("remove") or [])
+            add(
+                "user",
+                f"(App note: the app showed a Workout Calendar proposal card '{p.get('title', 'Workout plan')}' "
+                f"with {cnt} change(s). Status: {p.get('status', 'pending')}.)",
+            )
+        elif m["kind"] == "health_log_proposal":
+            labels = ", ".join(e.get("label", "?") for e in (p.get("entries") or []))
+            add(
+                "user",
+                f"(App note: the app showed a Health Log card with {labels}. "
                 f"Status: {p.get('status', 'pending')}.)",
             )
         elif m["kind"] == "targets":
@@ -3028,11 +3417,14 @@ def _coach_file_text(person, prof):
             ("carbs", "g"),
             ("fat", "g"),
             ("sodium", "mg"),
+            ("water_oz", " oz water"),
         )
         if goals.get(k)
     ]
     if tparts:
         lines.append("Current daily targets: " + ", ".join(tparts))
+    if goals.get("workout_time"):
+        lines.append(f"Preferred workout start time: {goals['workout_time']}")
     if p.get("client_summary"):
         lines.append(f"Your summary of them: {p['client_summary']}")
     if p.get("focus_areas"):
@@ -3180,12 +3572,22 @@ def _coach_system_prompt(person, prof, today):
         "You can already SEE their data below: when they ask how they're doing or why the scale "
         "isn't moving, answer straight away from it, quoting the real numbers (weight trend, "
         "logged days, averages) -- never ask whether they've been logging, you know.\n"
-        "LOGGING: whenever the client's message mentions anything they ate or drank, call log_food "
-        "right away (one call per meal) -- don't ask permission or ask them to confirm first; the "
-        "app's card IS the confirmation step. Whenever they mention a workout they did, call "
-        "log_exercise. When they want a workout schedule added to their calendar, call "
-        "propose_workout_plan. When they tell you something lasting about "
-        "themselves, call remember. If an intake answer has changed, call record_intake.\n"
+        "LOGGING & FULL-APP CONTROLS: you are wired into the entire app via confirmable cards (nothing "
+        "saves until the client taps Confirm on the card, so NEVER ask permission before showing a card "
+        "and NEVER claim something is already saved):\n"
+        "- Ate/drank food: call log_food immediately (one call per meal).\n"
+        "- Finished a workout: call log_exercise immediately.\n"
+        "- Weight, water, BP, blood sugar/A1C, sleep, or meds taken: call propose_health_log immediately "
+        "(can batch multiple items in one card).\n"
+        "- Meal Plan & standing meals: call get_meal_plan first so you see what's already scheduled, "
+        "then call propose_meal_plan to add, swap, build a prep week, or edit permanent meals.\n"
+        "- Shopping List: call propose_shopping_list (with start_date + end_date from the Meal Plan "
+        "and/or explicit items) so the client can uncheck items they already have and push or copy with one tap.\n"
+        "- Workout Calendar: call get_workout_plan first, then call edit_workout_calendar to swap "
+        "exercises, adjust sets/reps, or move/skip a day (or propose_workout_plan for a brand-new routine).\n"
+        "- Daily Goals: call propose_targets when targets need updating.\n"
+        "- Health history (BP, glucose, sleep, water, meds): call get_health_details.\n"
+        "- Lasting personal facts/preferences: call remember. Changed intake info: call record_intake.\n"
         "SUGGESTING FOOD: fit it to where they actually are and what they can get in the time they "
         "have -- their file says when and where they eat. If they're buying at a grocery store "
         "(their store's deli, grab-and-go case or hot bar), name 2-3 concrete options of the kinds "
@@ -3577,6 +3979,750 @@ def _coach_guess_meal(text, client_hour):
     )
 
 
+def _coach_clamp_range(start_str, end_str, today, max_days=14):
+    s = start_str if re.match(r"^\d{4}-\d{2}-\d{2}$", str(start_str or "")) else today
+    e = end_str if re.match(r"^\d{4}-\d{2}-\d{2}$", str(end_str or "")) else s
+    try:
+        sd = datetime.date.fromisoformat(s)
+        ed = datetime.date.fromisoformat(e)
+    except ValueError:
+        sd = ed = datetime.date.fromisoformat(today)
+    if ed < sd:
+        ed = sd
+    if (ed - sd).days > max_days:
+        ed = sd + datetime.timedelta(days=max_days)
+    return sd.isoformat(), ed.isoformat()
+
+
+def _coach_match_saved_plan_meal(person, name):
+    """Exact case-insensitive match against custom_foods, standing_meals, or recent planned_meals
+    so usual prepped meals always inherit their exact saved macros and ingredients."""
+    key = re.sub(r"\s+", " ", (name or "").strip()).lower()
+    if not key:
+        return None
+    conn = get_db()
+    for sql in (
+        "SELECT name, brand, serving_qty, serving_unit, calories, protein, carbs, fat, "
+        "sodium, fiber, sugar, NULL AS ingredients, NULL AS instructions FROM custom_foods "
+        "WHERE person=? AND lower(trim(name))=? ORDER BY id DESC LIMIT 1",
+        "SELECT name, brand, serving_qty, serving_unit, calories, protein, carbs, fat, "
+        "sodium, fiber, sugar, ingredients, instructions FROM standing_meals "
+        "WHERE person=? AND lower(trim(name))=? ORDER BY id DESC LIMIT 1",
+        "SELECT name, brand, serving_qty, serving_unit, calories, protein, carbs, fat, "
+        "sodium, fiber, sugar, ingredients, instructions FROM planned_meals "
+        "WHERE person=? AND lower(trim(name))=? ORDER BY id DESC LIMIT 1",
+    ):
+        r = conn.execute(sql, (person, key)).fetchone()
+        if r:
+            d = dict(r)
+            conn.close()
+            return d
+    conn.close()
+    return None
+
+
+def _coach_meal_plan_text(person, start, end, today):
+    s, e = _coach_clamp_range(start, end, today, 14)
+    goals = _coach_goals(person)
+    conn = get_db()
+    planned = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, date, meal, name, calories, protein, carbs, fat, sodium, fiber, sugar, ingredients "
+            "FROM planned_meals WHERE person=? AND date>=? AND date<=? ORDER BY date, meal, id",
+            (person, s, e),
+        ).fetchall()
+    ]
+    standing_exp = _expand_standing_meals(conn, person, s, e)
+    standing_defs = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, meal, weekdays, name, calories, protein, carbs, fat, sodium, start_date "
+            "FROM standing_meals WHERE person=? ORDER BY id",
+            (person,),
+        ).fetchall()
+    ]
+    conn.close()
+    by_day = {}
+    sd = datetime.date.fromisoformat(s)
+    ed = datetime.date.fromisoformat(e)
+    cur = sd
+    while cur <= ed:
+        by_day[cur.isoformat()] = []
+        cur += datetime.timedelta(days=1)
+    for sm in standing_exp:
+        by_day.setdefault(sm["date"], []).append({**sm, "_standing": True})
+    for pm in planned:
+        by_day.setdefault(pm["date"], []).append({**pm, "_standing": False})
+    order = {m: i for i, m in enumerate(MEALS)}
+    lines = [f"Meal Plan {s} to {e}:"]
+    if goals.get("calories"):
+        lines.append(
+            f"Daily goals: {goals.get('calories', 0):.0f} kcal | "
+            f"P {goals.get('protein', 0):.0f}g | C {goals.get('carbs', 0):.0f}g | "
+            f"F {goals.get('fat', 0):.0f}g | Na {goals.get('sodium', 2300):.0f}mg"
+        )
+    for d in sorted(by_day):
+        wd = datetime.date.fromisoformat(d).strftime("%a")
+        day_rows = sorted(by_day[d], key=lambda x: order.get(x.get("meal"), 9))
+        if not day_rows:
+            lines.append(f"- {d} ({wd}): empty")
+            continue
+        tcal = sum(num(x.get("calories"), 0) for x in day_rows)
+        tpro = sum(num(x.get("protein"), 0) for x in day_rows)
+        tcarb = sum(num(x.get("carbs"), 0) for x in day_rows)
+        tfat = sum(num(x.get("fat"), 0) for x in day_rows)
+        tna = sum(num(x.get("sodium"), 0) for x in day_rows)
+        lines.append(
+            f"- {d} ({wd}) TOTAL: {tcal:.0f} kcal, P {tpro:.0f}g, C {tcarb:.0f}g, F {tfat:.0f}g, Na {tna:.0f}mg"
+        )
+        for x in day_rows:
+            tag = " [permanent]" if x.get("_standing") else ""
+            lines.append(
+                f"    {x['meal']}: {x['name']}{tag} "
+                f"({num(x.get('calories'),0):.0f} kcal, P {num(x.get('protein'),0):.0f}g, "
+                f"C {num(x.get('carbs'),0):.0f}g, F {num(x.get('fat'),0):.0f}g, Na {num(x.get('sodium'),0):.0f}mg)"
+            )
+    if standing_defs:
+        lines.append("Permanent (standing) meals:")
+        for sm in standing_defs:
+            lines.append(
+                f"  id={sm['id']} | {sm['meal']} | weekdays={sm['weekdays']} | {sm['name']} "
+                f"({num(sm['calories'],0):.0f} kcal, P {num(sm['protein'],0):.0f}g)"
+            )
+    return "\n".join(lines)
+
+
+def _coach_build_meal_plan_card(person, inp, today):
+    title = (inp.get("title") or "Meal Plan update").strip()[:120]
+    raw_items = inp.get("items") or []
+    raw_remove = inp.get("remove") or []
+    raw_standing = inp.get("standing") or []
+    items = []
+    affected_dates = set()
+    conn = get_db()
+    for it in raw_items:
+        if not isinstance(it, dict):
+            continue
+        d = str(it.get("date") or "").strip()
+        meal = str(it.get("meal") or "").strip().lower()
+        name = (it.get("name") or "").strip()[:160]
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d) or meal not in MEALS or not name:
+            continue
+        replace = bool(it.get("replace", True))
+        saved = _coach_match_saved_plan_meal(person, name)
+        use_saved = bool(saved) and not it.get("instructions")
+
+        def _val(field, default=0.0):
+            if use_saved and saved.get(field) is not None:
+                return round(float(saved[field]), 1)
+            if it.get(field) is not None:
+                return round(num(it.get(field), default), 1)
+            if saved and saved.get(field) is not None:
+                return round(float(saved[field]), 1)
+            return default
+
+        ing = it.get("ingredients")
+        if (use_saved or not ing) and saved and saved.get("ingredients"):
+            ing = _parse_json_str_list(saved["ingredients"])
+        else:
+            ing = [str(x).strip() for x in (ing or []) if str(x).strip()][:30]
+        inst = it.get("instructions")
+        if (use_saved or not inst) and saved and saved.get("instructions"):
+            inst = _parse_json_str_list(saved["instructions"])
+        else:
+            inst = [str(x).strip() for x in (inst or []) if str(x).strip()][:15]
+        existing_slot = [
+            r["name"]
+            for r in conn.execute(
+                "SELECT name FROM planned_meals WHERE person=? AND date=? AND meal=?",
+                (person, d, meal),
+            ).fetchall()
+        ]
+        items.append(
+            {
+                "date": d,
+                "meal": meal,
+                "name": saved["name"] if use_saved else name,
+                "brand": saved.get("brand") if use_saved else None,
+                "replace": replace,
+                "replaces": existing_slot if replace and existing_slot else [],
+                "serving_qty": num(it.get("serving_qty"), num(saved.get("serving_qty") if saved else 1, 1)),
+                "serving_unit": (it.get("serving_unit") or (saved.get("serving_unit") if saved else None) or "serving")[:40],
+                "calories": _val("calories", 0.0),
+                "protein": _val("protein", 0.0),
+                "carbs": _val("carbs", 0.0),
+                "fat": _val("fat", 0.0),
+                "sodium": _val("sodium", 0.0),
+                "fiber": _val("fiber", 0.0),
+                "sugar": _val("sugar", 0.0),
+                "ingredients": ing,
+                "instructions": inst,
+                "matched_saved": bool(use_saved),
+            }
+        )
+        affected_dates.add(d)
+    removes = []
+    for rm in raw_remove:
+        if not isinstance(rm, dict):
+            continue
+        d = str(rm.get("date") or "").strip()
+        meal = str(rm.get("meal") or "").strip().lower()
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d) or meal not in MEALS:
+            continue
+        nm = (rm.get("name") or "").strip()[:160]
+        removes.append({"date": d, "meal": meal, "name": nm})
+        affected_dates.add(d)
+    standing_ops = []
+    for st in raw_standing:
+        if not isinstance(st, dict):
+            continue
+        act = str(st.get("action") or "").strip().lower()
+        if act not in ("add", "skip", "remove"):
+            continue
+        op = {"action": act}
+        if act == "add":
+            meal = str(st.get("meal") or "").strip().lower()
+            name = (st.get("name") or "").strip()[:160]
+            if meal not in MEALS or not name:
+                continue
+            op.update(
+                meal=meal,
+                name=name,
+                weekdays=str(st.get("weekdays") or "0,1,2,3,4,5,6"),
+                start_date=st.get("start_date") if re.match(r"^\d{4}-\d{2}-\d{2}$", str(st.get("start_date") or "")) else today,
+                calories=round(num(st.get("calories"), 0), 1),
+                protein=round(num(st.get("protein"), 0), 1),
+                carbs=round(num(st.get("carbs"), 0), 1),
+                fat=round(num(st.get("fat"), 0), 1),
+                sodium=round(num(st.get("sodium"), 0), 1),
+                fiber=round(num(st.get("fiber"), 0), 1),
+                sugar=round(num(st.get("sugar"), 0), 1),
+                ingredients=[str(x).strip() for x in (st.get("ingredients") or []) if str(x).strip()][:30],
+                instructions=[str(x).strip() for x in (st.get("instructions") or []) if str(x).strip()][:15],
+            )
+            standing_ops.append(op)
+        elif act == "skip":
+            sid = int(num(st.get("standing_id"), 0))
+            d = str(st.get("date") or "").strip()
+            if sid > 0 and re.match(r"^\d{4}-\d{2}-\d{2}$", d):
+                row = conn.execute("SELECT name, meal FROM standing_meals WHERE id=? AND person=?", (sid, person)).fetchone()
+                op.update(standing_id=sid, date=d, name=row["name"] if row else f"Standing #{sid}", meal=row["meal"] if row else "")
+                standing_ops.append(op)
+                affected_dates.add(d)
+        elif act == "remove":
+            sid = int(num(st.get("standing_id"), 0))
+            if sid > 0:
+                row = conn.execute("SELECT name, meal FROM standing_meals WHERE id=? AND person=?", (sid, person)).fetchone()
+                op.update(standing_id=sid, name=row["name"] if row else f"Standing #{sid}", meal=row["meal"] if row else "")
+                standing_ops.append(op)
+    day_summaries = []
+    if affected_dates:
+        smin, smax = min(affected_dates), max(affected_dates)
+        standing_exp = _expand_standing_meals(conn, person, smin, smax)
+        skip_pairs = {(op["standing_id"], op["date"]) for op in standing_ops if op["action"] == "skip"}
+        for d in sorted(affected_dates):
+            existing = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT meal, name, calories, protein, carbs, fat, sodium FROM planned_meals WHERE person=? AND date=?",
+                    (person, d),
+                ).fetchall()
+            ]
+            replaced_meals = {it["meal"] for it in items if it["date"] == d and it["replace"]}
+            removed_meals = {rm["meal"] for rm in removes if rm["date"] == d and not rm["name"]}
+            removed_names = {(rm["meal"], rm["name"].lower()) for rm in removes if rm["date"] == d and rm["name"]}
+            kept = [
+                r for r in existing
+                if r["meal"] not in replaced_meals
+                and r["meal"] not in removed_meals
+                and (r["meal"], (r["name"] or "").lower()) not in removed_names
+            ]
+            st_rows = [
+                sm for sm in standing_exp
+                if sm["date"] == d and (sm.get("standing_id"), d) not in skip_pairs
+            ]
+            prop_rows = [it for it in items if it["date"] == d]
+            combined = st_rows + kept + prop_rows
+            day_summaries.append(
+                {
+                    "date": d,
+                    "calories": round(sum(num(x.get("calories"), 0) for x in combined)),
+                    "protein": round(sum(num(x.get("protein"), 0) for x in combined)),
+                    "carbs": round(sum(num(x.get("carbs"), 0) for x in combined)),
+                    "fat": round(sum(num(x.get("fat"), 0) for x in combined)),
+                    "sodium": round(sum(num(x.get("sodium"), 0) for x in combined)),
+                }
+            )
+    conn.close()
+    if not items and not removes and not standing_ops:
+        return None
+    goals = _coach_goals(person)
+    return {
+        "status": "pending",
+        "title": title,
+        "items": items,
+        "remove": removes,
+        "standing": standing_ops,
+        "day_summaries": day_summaries,
+        "goals": {
+            "calories": round(num(goals.get("calories"), 0)),
+            "protein": round(num(goals.get("protein"), 0)),
+            "sodium": round(num(goals.get("sodium"), 2300)),
+        },
+    }
+
+
+def _coach_collect_shopping_labels(person, start, end):
+    conn = get_db()
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT name, brand, ingredients FROM planned_meals "
+            "WHERE person=? AND date >= ? AND date <= ?",
+            (person, start, end),
+        ).fetchall()
+    ]
+    rows.extend(_expand_standing_meals(conn, person, start, end))
+    conn.close()
+    counts = {}
+    bare_names = set()
+    for r in rows:
+        ings = _parse_json_str_list(r.get("ingredients"))
+        keys = [(i.strip(), None) for i in ings if i.strip()] if ings else [(r["name"], r.get("brand"))]
+        for name, brand in keys:
+            simplified = _simplify_shopping_line(name)
+            if simplified:
+                name, brand = simplified, None
+                bare_names.add(name)
+            k = (name, brand)
+            counts[k] = counts.get(k, 0) + 1
+    labels = []
+    for (name, brand), cnt in counts.items():
+        label = name
+        if brand:
+            label += f" ({brand})"
+        if cnt > 1 and name not in bare_names:
+            label += f" x{cnt}"
+        labels.append(label)
+    return labels
+
+
+def _coach_build_shopping_card(person, inp, today):
+    title = (inp.get("title") or "").strip()[:120]
+    start = inp.get("start_date")
+    end = inp.get("end_date")
+    labels = []
+    if start and re.match(r"^\d{4}-\d{2}-\d{2}$", str(start)):
+        s, e = _coach_clamp_range(start, end or start, today, 14)
+        labels.extend(_coach_collect_shopping_labels(person, s, e))
+        if not title:
+            title = f"Groceries for {s} to {e}"
+    for raw in (inp.get("items") or []):
+        s = str(raw or "").strip()[:140]
+        if s:
+            labels.append(s)
+    if not title:
+        title = "Shopping list items"
+    seen = set()
+    deduped = []
+    for lb in labels:
+        nk = _normalize_shopping_label(lb)
+        if nk and nk not in seen:
+            seen.add(nk)
+            deduped.append(lb)
+    if not deduped:
+        return None
+    ha_configured = bool(HA_URL and HA_TOKEN)
+    existing = set()
+    if ha_configured:
+        with contextlib.suppress(urllib.error.URLError, TimeoutError, Exception):
+            existing = {_normalize_shopping_label(s) for s in _ha_get_active_shopping_items()}
+    items = [
+        {"label": lb, "already_on_list": _normalize_shopping_label(lb) in existing}
+        for lb in deduped
+    ]
+    return {
+        "status": "pending",
+        "title": title,
+        "ha_configured": ha_configured,
+        "items": items,
+    }
+
+
+def _coach_workout_plan_text(person, start, end, today):
+    s, e = _coach_clamp_range(start, end, today, 14)
+    goals = _coach_goals(person)
+    conn = get_db()
+    planned = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, date, time, activity, duration_min, notes FROM planned_exercises "
+            "WHERE person=? AND date>=? AND date<=? ORDER BY date, time, id",
+            (person, s, e),
+        ).fetchall()
+    ]
+    done = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT date, activity, duration_min, calories_burned FROM exercise_entries "
+            "WHERE person=? AND date>=? AND date<=? ORDER BY date, id",
+            (person, s, e),
+        ).fetchall()
+    ]
+    conn.close()
+    lines = [f"Workout Calendar {s} to {e}:"]
+    if goals.get("equipment"):
+        lines.append(f"Equipment: {goals['equipment']}")
+    if goals.get("workout_time"):
+        lines.append(f"Preferred start time: {goals['workout_time']}")
+    by_day = {}
+    sd = datetime.date.fromisoformat(s)
+    ed = datetime.date.fromisoformat(e)
+    cur = sd
+    while cur <= ed:
+        by_day[cur.isoformat()] = {"planned": [], "done": []}
+        cur += datetime.timedelta(days=1)
+    for r in planned:
+        by_day.setdefault(r["date"], {"planned": [], "done": []})["planned"].append(r)
+    for r in done:
+        by_day.setdefault(r["date"], {"planned": [], "done": []})["done"].append(r)
+    for d in sorted(by_day):
+        wd = datetime.date.fromisoformat(d).strftime("%a")
+        pl = by_day[d]["planned"]
+        dn = by_day[d]["done"]
+        if not pl and not dn:
+            lines.append(f"- {d} ({wd}): nothing scheduled")
+            continue
+        lines.append(f"- {d} ({wd}):")
+        for r in pl:
+            tm = f"{r['time']} " if r.get("time") else ""
+            dur = f" ({num(r.get('duration_min'),0):.0f} min)" if r.get("duration_min") else ""
+            lines.append(f"    planned id={r['id']}: {tm}{r['activity']}{dur}")
+        if dn:
+            lines.append(
+                "    completed: "
+                + ", ".join(f"{r['activity']} ({num(r.get('duration_min'),0):.0f}m)" for r in dn)
+            )
+    return "\n".join(lines)
+
+
+def _coach_build_workout_plan_card(person, inp):
+    title = (inp.get("title") or "Workout Calendar update").strip()[:120]
+    raw_days = inp.get("days") or []
+    raw_remove = inp.get("remove") or []
+    conn = get_db()
+    days = []
+    for day in raw_days:
+        if not isinstance(day, dict):
+            continue
+        d = str(day.get("date") or "").strip()
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d):
+            continue
+        items = []
+        for it in (day.get("items") or []):
+            if not isinstance(it, dict):
+                continue
+            act = (it.get("activity") or "").strip()[:160]
+            dur = num(it.get("duration_min"), 0)
+            if not act or dur <= 0:
+                continue
+            tm = (it.get("time") or "").strip()
+            if tm and not re.match(r"^\d{1,2}:\d{2}$", tm):
+                tm = ""
+            items.append(
+                {
+                    "time": tm,
+                    "activity": act,
+                    "duration_min": round(dur, 1),
+                    "notes": (it.get("notes") or "").strip()[:200] or None,
+                }
+            )
+        if not items:
+            continue
+        replace_day = bool(day.get("replace_day", False))
+        existing_cnt = conn.execute(
+            "SELECT COUNT(*) c FROM planned_exercises WHERE person=? AND date=?",
+            (person, d),
+        ).fetchone()["c"]
+        days.append(
+            {
+                "date": d,
+                "replace_day": replace_day,
+                "existing_count": existing_cnt,
+                "items": items,
+            }
+        )
+    removes = []
+    for rm in raw_remove:
+        if not isinstance(rm, dict):
+            continue
+        rid = int(num(rm.get("id"), 0))
+        d = str(rm.get("date") or "").strip()
+        act = (rm.get("activity") or "").strip()[:160]
+        if rid > 0:
+            row = conn.execute(
+                "SELECT id, date, activity FROM planned_exercises WHERE id=? AND person=?",
+                (rid, person),
+            ).fetchone()
+            if row:
+                removes.append({"id": row["id"], "date": row["date"], "activity": row["activity"]})
+        elif re.match(r"^\d{4}-\d{2}-\d{2}$", d) and act:
+            removes.append({"id": None, "date": d, "activity": act})
+    conn.close()
+    if not days and not removes:
+        return None
+    return {
+        "status": "pending",
+        "title": title,
+        "days": days,
+        "remove": removes,
+    }
+
+
+def _coach_health_details_text(person, days, today):
+    days = max(7, min(int(num(days, 14)), 90))
+    start = (datetime.date.fromisoformat(today) - datetime.timedelta(days=days - 1)).isoformat()
+    goals = _coach_goals(person)
+    conn = get_db()
+    weights = conn.execute(
+        "SELECT date, lb FROM weight_entries WHERE person=? AND date>=? ORDER BY date DESC LIMIT 20",
+        (person, start),
+    ).fetchall()
+    waters = conn.execute(
+        "SELECT date, oz FROM water_entries WHERE person=? AND date>=? AND oz>0 ORDER BY date DESC LIMIT 14",
+        (person, start),
+    ).fetchall()
+    bps = conn.execute(
+        "SELECT date, time, systolic, diastolic, pulse, notes FROM bp_readings "
+        "WHERE person=? AND date>=? ORDER BY date DESC, time DESC LIMIT 12",
+        (person, start),
+    ).fetchall()
+    glucs = conn.execute(
+        "SELECT date, time, reading_mgdl, a1c_pct, context, notes FROM glucose_entries "
+        "WHERE person=? AND date>=? ORDER BY date DESC, time DESC LIMIT 12",
+        (person, start),
+    ).fetchall()
+    sleeps = conn.execute(
+        "SELECT date, duration_hours, bedtime, wake_time, quality, notes FROM sleep_entries "
+        "WHERE person=? AND date>=? ORDER BY date DESC LIMIT 12",
+        (person, start),
+    ).fetchall()
+    meds = conn.execute(
+        "SELECT id, name, dosage, schedule FROM medications WHERE person=? ORDER BY id",
+        (person,),
+    ).fetchall()
+    med_logs = conn.execute(
+        "SELECT date, time, name, dosage FROM medication_log WHERE person=? AND date>=? "
+        "ORDER BY date DESC, time DESC LIMIT 15",
+        (person, start),
+    ).fetchall()
+    conn.close()
+    lines = [f"Health details (last {days} days through {today}):"]
+    lines.append(
+        f"Goals: {num(goals.get('calories'),0):.0f} kcal | P {num(goals.get('protein'),0):.0f}g | "
+        f"C {num(goals.get('carbs'),0):.0f}g | F {num(goals.get('fat'),0):.0f}g | "
+        f"Na {num(goals.get('sodium'),2300):.0f}mg | Water {num(goals.get('water_oz'),0):.0f}oz | "
+        f"Eat-back exercise: {'ON' if goals.get('eat_back_exercise') else 'OFF'}"
+    )
+    if goals.get("conditions"):
+        lines.append(f"Conditions: {goals['conditions']}")
+    if weights:
+        lines.append("Weights: " + ", ".join(f"{r['date']}: {r['lb']} lb" for r in weights[:10]))
+    if waters:
+        lines.append("Water: " + ", ".join(f"{r['date']}: {r['oz']:.0f} oz" for r in waters[:10]))
+    if bps:
+        lines.append(
+            "Blood pressure: "
+            + "; ".join(
+                f"{r['date']} {r['time'] or ''}: {r['systolic']}/{r['diastolic']}"
+                + (f" p{r['pulse']}" if r["pulse"] else "")
+                + (f" ({r['notes']})" if r["notes"] else "")
+                for r in bps
+            )
+        )
+    else:
+        lines.append("Blood pressure: none in this window")
+    if glucs:
+        lines.append(
+            "Glucose/A1C: "
+            + "; ".join(
+                f"{r['date']} {r['time'] or ''}: "
+                + (f"{r['reading_mgdl']:.0f} mg/dL" if r["reading_mgdl"] is not None else "")
+                + (f" A1C {r['a1c_pct']:.1f}%" if r["a1c_pct"] is not None else "")
+                + (f" [{r['context']}]" if r["context"] else "")
+                for r in glucs
+            )
+        )
+    else:
+        lines.append("Glucose/A1C: none in this window")
+    if sleeps:
+        lines.append(
+            "Sleep: "
+            + "; ".join(
+                f"{r['date']}: {r['duration_hours']}h" + (f" ({r['quality']})" if r["quality"] else "")
+                for r in sleeps[:10]
+            )
+        )
+    if meds:
+        lines.append(
+            "Medications on file: "
+            + "; ".join(f"{r['name']} {r['dosage'] or ''} ({r['schedule'] or ''})".strip() for r in meds)
+        )
+    if med_logs:
+        lines.append(
+            "Recent med doses: "
+            + "; ".join(f"{r['date']} {r['time']}: {r['name']} {r['dosage'] or ''}".strip() for r in med_logs[:10])
+        )
+    return "\n".join(lines)
+
+
+def _coach_build_health_log_card(person, inp, today):
+    entries = []
+    now_hm = datetime.datetime.now().strftime("%H:%M")
+
+    def _d(obj):
+        d = str((obj or {}).get("date") or "").strip()
+        return d if re.match(r"^\d{4}-\d{2}-\d{2}$", d) else today
+
+    if isinstance(inp.get("water"), dict):
+        w = inp["water"]
+        oz = round(num(w.get("oz"), 0), 1)
+        if oz > 0:
+            mode = "set" if w.get("mode") == "set" else "add"
+            d = _d(w)
+            entries.append(
+                {
+                    "kind": "water",
+                    "date": d,
+                    "oz": oz,
+                    "mode": mode,
+                    "label": f"Water: {'set to ' if mode == 'set' else '+'}{oz:g} oz",
+                    "detail": d,
+                }
+            )
+    if isinstance(inp.get("weight"), dict):
+        wt = inp["weight"]
+        lb = round(num(wt.get("lb"), 0), 1)
+        if 40 <= lb <= 800:
+            d = _d(wt)
+            entries.append(
+                {
+                    "kind": "weight",
+                    "date": d,
+                    "lb": lb,
+                    "label": f"Weight: {lb} lb",
+                    "detail": d,
+                }
+            )
+    if isinstance(inp.get("bp"), dict):
+        bp = inp["bp"]
+        sys_ = int(num(bp.get("systolic"), 0))
+        dia = int(num(bp.get("diastolic"), 0))
+        if 50 <= sys_ <= 300 and 30 <= dia <= 200:
+            d = _d(bp)
+            tm = str(bp.get("time") or now_hm).strip()[:5]
+            pulse = int(num(bp.get("pulse"), 0)) or None
+            notes = (bp.get("notes") or "").strip()[:200] or None
+            cls = _classify_bp(sys_, dia)
+            entries.append(
+                {
+                    "kind": "bp",
+                    "date": d,
+                    "time": tm,
+                    "systolic": sys_,
+                    "diastolic": dia,
+                    "pulse": pulse,
+                    "notes": notes,
+                    "label": f"Blood Pressure: {sys_}/{dia}" + (f" · Pulse {pulse}" if pulse else ""),
+                    "detail": f"{d} {tm} · {cls}" + (f" · {notes}" if notes else ""),
+                }
+            )
+    if isinstance(inp.get("glucose"), dict):
+        gl = inp["glucose"]
+        mg = round(num(gl.get("reading_mgdl"), 0), 1) if gl.get("reading_mgdl") is not None else None
+        a1c = round(num(gl.get("a1c_pct"), 0), 2) if gl.get("a1c_pct") is not None else None
+        if (mg and mg > 0) or (a1c and a1c > 0):
+            d = _d(gl)
+            tm = str(gl.get("time") or now_hm).strip()[:5]
+            ctx_ = (gl.get("context") or "").strip()[:40] or None
+            notes = (gl.get("notes") or "").strip()[:200] or None
+            parts = []
+            if mg:
+                parts.append(f"{mg:g} mg/dL")
+            if a1c:
+                parts.append(f"A1C {a1c:g}%")
+            entries.append(
+                {
+                    "kind": "glucose",
+                    "date": d,
+                    "time": tm,
+                    "reading_mgdl": mg,
+                    "a1c_pct": a1c,
+                    "context": ctx_,
+                    "notes": notes,
+                    "label": "Blood Sugar: " + " · ".join(parts),
+                    "detail": f"{d} {tm}" + (f" · {ctx_}" if ctx_ else "") + (f" · {notes}" if notes else ""),
+                }
+            )
+    if isinstance(inp.get("sleep"), dict):
+        sl = inp["sleep"]
+        hrs = round(num(sl.get("duration_hours"), 0), 2)
+        if 0 < hrs <= 24:
+            d = _d(sl)
+            qual = sl.get("quality") if sl.get("quality") in ("poor", "fair", "good", "great") else None
+            entries.append(
+                {
+                    "kind": "sleep",
+                    "date": d,
+                    "duration_hours": hrs,
+                    "bedtime": (sl.get("bedtime") or "").strip()[:10] or None,
+                    "wake_time": (sl.get("wake_time") or "").strip()[:10] or None,
+                    "quality": qual,
+                    "notes": (sl.get("notes") or "").strip()[:200] or None,
+                    "label": f"Sleep: {hrs:g} hrs" + (f" ({qual})" if qual else ""),
+                    "detail": d,
+                }
+            )
+    if isinstance(inp.get("medications"), list) and inp["medications"]:
+        conn = get_db()
+        meds_on_file = [
+            dict(r)
+            for r in conn.execute("SELECT id, name, dosage FROM medications WHERE person=?", (person,)).fetchall()
+        ]
+        conn.close()
+        for md in inp["medications"]:
+            if not isinstance(md, dict):
+                continue
+            mname = (md.get("name") or "").strip()[:120]
+            if not mname:
+                continue
+            matched = next(
+                (m for m in meds_on_file if m["name"].lower() in mname.lower() or mname.lower() in m["name"].lower()),
+                None,
+            )
+            d = _d(md)
+            tm = str(md.get("time") or now_hm).strip()[:5]
+            dosage = (md.get("dosage") or (matched["dosage"] if matched else "") or "").strip()[:80] or None
+            final_name = matched["name"] if matched else mname
+            entries.append(
+                {
+                    "kind": "medication",
+                    "date": d,
+                    "time": tm,
+                    "medication_id": matched["id"] if matched else None,
+                    "name": final_name,
+                    "dosage": dosage,
+                    "notes": (md.get("notes") or "").strip()[:200] or None,
+                    "label": f"Medication: {final_name}" + (f" {dosage}" if dosage else ""),
+                    "detail": f"{d} {tm}",
+                }
+            )
+    if not entries:
+        return None
+    return {"status": "pending", "entries": entries}
+
+
 def _coach_run_turn(person, prof, today, user_text, client_hour=None):
     t0 = time.monotonic()
     before = dict(prof["profile"]["answers"])
@@ -3595,8 +4741,8 @@ def _coach_run_turn(person, prof, today, user_text, client_hour=None):
         and ATE_RE.search(user_text)
         and not QUESTION_RE.search(user_text)
         and not any(
-            m["kind"] == "log_proposal"
-            for m in _coach_messages(person, 4)
+            m["kind"] in COACH_CARD_KINDS
+            for m in _coach_messages(person, 6)
             if m["id"] in created
         )
     ):
@@ -3856,6 +5002,122 @@ def _coach_run_turn_inner(person, prof, today, user_text):
                 result = _coach_food_log_text(
                     person, inp.get("start_date", today), inp.get("end_date", today)
                 )
+            elif name == "get_meal_plan":
+                result = _coach_meal_plan_text(
+                    person, inp.get("start_date", today), inp.get("end_date", today), today
+                )
+            elif name == "propose_meal_plan":
+                payload = _coach_build_meal_plan_card(person, inp, today)
+                if payload:
+                    mid = _coach_add_message(
+                        person, "assistant", text, "meal_plan_proposal", payload
+                    )
+                    created.append(mid)
+                    text = ""
+                    day_bits = "; ".join(
+                        f"{ds['date']}: {ds['calories']} kcal / P{ds['protein']}g / Na{ds['sodium']}mg"
+                        for ds in payload.get("day_summaries", [])
+                    )
+                    result = (
+                        f"Meal Plan card '{payload['title']}' shown ({len(payload['items'])} add/swap, "
+                        f"{len(payload['remove'])} remove, {len(payload['standing'])} permanent). "
+                        + (f"Projected totals: {day_bits}. " if day_bits else "")
+                        + "NOTHING IS SAVED YET — ask the client to review the card and tap Apply to Meal Plan."
+                    )
+                else:
+                    result = "No valid meal plan items were supplied. Include valid YYYY-MM-DD dates, meals, and dish names."
+            elif name == "propose_shopping_list":
+                payload = _coach_build_shopping_card(person, inp, today)
+                if payload:
+                    mid = _coach_add_message(
+                        person, "assistant", text, "shopping_list_proposal", payload
+                    )
+                    created.append(mid)
+                    text = ""
+                    new_cnt = sum(1 for x in payload["items"] if not x["already_on_list"])
+                    already_cnt = len(payload["items"]) - new_cnt
+                    result = (
+                        f"Shopping List card '{payload['title']}' shown with {len(payload['items'])} items "
+                        f"({new_cnt} new, {already_cnt} already on list). "
+                        "NOTHING IS PUSHED YET — tell the client they can uncheck anything they already have and tap Send or Copy."
+                    )
+                else:
+                    result = "No shopping items found for that range or list. Check the Meal Plan dates or pass explicit items."
+            elif name == "get_workout_plan":
+                result = _coach_workout_plan_text(
+                    person, inp.get("start_date", today), inp.get("end_date", today), today
+                )
+            elif name == "edit_workout_calendar":
+                payload = _coach_build_workout_plan_card(person, inp)
+                if payload:
+                    mid = _coach_add_message(
+                        person, "assistant", text, "workout_plan_proposal", payload
+                    )
+                    created.append(mid)
+                    text = ""
+                    tot_add = sum(len(d["items"]) for d in payload["days"])
+                    result = (
+                        f"Workout Calendar card '{payload['title']}' shown ({tot_add} exercise(s) across "
+                        f"{len(payload['days'])} day(s), {len(payload['remove'])} removal(s)). "
+                        "NOTHING IS SAVED YET — ask the client to review and tap Apply to Workout Calendar."
+                    )
+                else:
+                    result = "No valid workout calendar changes were supplied. Include valid dates and exercises with duration_min."
+            elif name == "get_health_details":
+                result = _coach_health_details_text(person, inp.get("days", 14), today)
+            elif name == "propose_health_log":
+                payload = _coach_build_health_log_card(person, inp, today)
+                if payload:
+                    mid = _coach_add_message(
+                        person, "assistant", text, "health_log_proposal", payload
+                    )
+                    created.append(mid)
+                    text = ""
+                    summary = "; ".join(e["label"] for e in payload["entries"])
+                    result = (
+                        f"Health Log card shown: {summary}. "
+                        "NOTHING IS LOGGED YET — ask the client to check the card and tap Save."
+                    )
+                else:
+                    result = "No valid health entries found — ask for the specific reading/amount."
+            elif name == "propose_targets":
+                old_g = _coach_goals(person)
+                cal = round(num(inp.get("calories"), 0))
+                pro = round(num(inp.get("protein"), 0))
+                carb = round(num(inp.get("carbs"), 0))
+                fat = round(num(inp.get("fat"), 0))
+                sod = round(num(inp.get("sodium"), 2300))
+                wat = round(num(inp.get("water_oz"), 0)) if inp.get("water_oz") is not None else 0
+                if cal >= 1200 and pro > 0:
+                    payload = {
+                        "status": "pending",
+                        "calories": cal,
+                        "protein": pro,
+                        "carbs": carb,
+                        "fat": fat,
+                        "sodium": sod,
+                        "old": {
+                            "calories": old_g.get("calories"),
+                            "protein": old_g.get("protein"),
+                            "carbs": old_g.get("carbs"),
+                            "fat": old_g.get("fat"),
+                            "sodium": old_g.get("sodium"),
+                            "water_oz": old_g.get("water_oz"),
+                        },
+                        "why": [str(w).strip()[:220] for w in (inp.get("why") or []) if str(w).strip()][:4],
+                    }
+                    if wat > 0:
+                        payload["water_oz"] = wat
+                    mid = _coach_add_message(person, "assistant", text, "targets", payload)
+                    created.append(mid)
+                    text = ""
+                    result = (
+                        f"New daily targets card shown ({cal} kcal, P{pro}g, C{carb}g, F{fat}g, Na{sod}mg"
+                        + (f", Water {wat}oz" if wat > 0 else "")
+                        + "). NOTHING IS SAVED YET — ask the client to look them over and tap Apply."
+                    )
+                else:
+                    result = "Invalid target numbers (calories must be at least 1200 and protein > 0)."
             elif name == "propose_workout_plan":
                 raw_days = inp.get("days") if isinstance(inp.get("days"), list) else []
                 title = str(inp.get("title") or "Custom Workout Plan").strip()[:100]
@@ -3900,8 +5162,8 @@ def _coach_run_turn_inner(person, prof, today, user_text):
                     if re.match(r"^\d{4}-\d{2}-\d{2}$", str(inp.get("date") or ""))
                     else today
                 )
-                latest_w = _coach_latest_weight(person) or (None, 220.0)
-                w_lb = float(latest_w[1] or 220.0)
+                latest_w = _coach_latest_weight(person) or (220.0, None)
+                w_lb = float(latest_w[0] or 220.0)
                 w_kg = w_lb * 0.453592
                 built = []
                 for it in raw_items:
@@ -4318,7 +5580,7 @@ class CoachHandlers:
         )
         include = body.get("include")
         durations = body.get("durations") if isinstance(body.get("durations"), dict) else {}
-        w_lb = float(card.get("weight_lb") or (_coach_latest_weight(person) or (None, 220.0))[1] or 220.0)
+        w_lb = float(card.get("weight_lb") or (_coach_latest_weight(person) or (220.0, None))[0] or 220.0)
         w_kg = w_lb * 0.453592
         idxs = [i for i in range(len(card["items"])) if include is None or i in include]
         conn = get_db()
@@ -4363,6 +5625,11 @@ class CoachHandlers:
                 person,
             ),
         )
+        if card.get("water_oz") and num(card.get("water_oz"), 0) > 0:
+            conn.execute(
+                "UPDATE goals SET water_oz=? WHERE person=?",
+                (num(card["water_oz"], 0), person),
+            )
         # keep any per-meal calorie split proportional to the new total
         splits = {m: goals.get(f"{m}_cal") for m in MEALS if goals.get(f"{m}_cal")}
         if splits and old_cal:
@@ -4378,6 +5645,349 @@ class CoachHandlers:
         self._coach_set_card(person, mid, card)
         self._json({"ok": True})
 
+    def h_post_coach_apply_meal_plan(self, body):
+        person = self._coach_person(body)
+        mid = int(num(body.get("message_id"), 0))
+        card = self._coach_card(person, mid, "meal_plan_proposal") if person else None
+        if not card:
+            return self._error("card not found", 404)
+        if card.get("status") == "applied":
+            return self._error("already applied")
+        items = card.get("items") or []
+        removes = card.get("remove") or []
+        standing_ops = card.get("standing") or []
+        inc_items = body.get("include_items")
+        inc_removes = body.get("include_removes")
+        inc_standing = body.get("include_standing")
+        item_idxs = [i for i in range(len(items)) if inc_items is None or i in inc_items]
+        rem_idxs = [i for i in range(len(removes)) if inc_removes is None or i in inc_removes]
+        st_idxs = [i for i in range(len(standing_ops)) if inc_standing is None or i in inc_standing]
+        if not item_idxs and not rem_idxs and not st_idxs:
+            return self._error("nothing selected")
+        conn = get_db()
+        applied = 0
+        for i in rem_idxs:
+            rm = removes[i]
+            if rm.get("name"):
+                conn.execute(
+                    "DELETE FROM planned_meals WHERE person=? AND date=? AND meal=? AND lower(name)=?",
+                    (person, rm["date"], rm["meal"], rm["name"].lower()),
+                )
+                for sm in conn.execute(
+                    "SELECT id FROM standing_meals WHERE person=? AND meal=? AND lower(name)=?",
+                    (person, rm["meal"], rm["name"].lower()),
+                ).fetchall():
+                    conn.execute(
+                        "INSERT OR IGNORE INTO standing_meal_skips(person, standing_id, date) VALUES (?,?,?)",
+                        (person, sm["id"], rm["date"]),
+                    )
+            else:
+                conn.execute(
+                    "DELETE FROM planned_meals WHERE person=? AND date=? AND meal=?",
+                    (person, rm["date"], rm["meal"]),
+                )
+            applied += 1
+        cleared_slots = set()
+        for i in item_idxs:
+            it = items[i]
+            slot = (it["date"], it["meal"])
+            if it.get("replace", True) and slot not in cleared_slots:
+                conn.execute(
+                    "DELETE FROM planned_meals WHERE person=? AND date=? AND meal=?",
+                    (person, it["date"], it["meal"]),
+                )
+                cleared_slots.add(slot)
+            ing_json = json.dumps(it.get("ingredients") or []) if it.get("ingredients") else None
+            inst_json = json.dumps(it.get("instructions") or []) if it.get("instructions") else None
+            conn.execute(
+                "INSERT INTO planned_meals(person, date, meal, name, brand, serving_qty, serving_unit, "
+                "servings_planned, calories, protein, carbs, fat, sodium, fiber, sugar, source, ingredients, instructions) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    person,
+                    it["date"],
+                    it["meal"],
+                    it["name"],
+                    it.get("brand"),
+                    num(it.get("serving_qty"), 1),
+                    it.get("serving_unit") or "serving",
+                    1.0,
+                    num(it.get("calories"), 0),
+                    num(it.get("protein"), 0),
+                    num(it.get("carbs"), 0),
+                    num(it.get("fat"), 0),
+                    num(it.get("sodium"), 0),
+                    num(it.get("fiber"), 0),
+                    num(it.get("sugar"), 0),
+                    "coach",
+                    ing_json,
+                    inst_json,
+                ),
+            )
+            applied += 1
+        for i in st_idxs:
+            op = standing_ops[i]
+            if op["action"] == "add":
+                ing_json = json.dumps(op.get("ingredients") or []) if op.get("ingredients") else None
+                inst_json = json.dumps(op.get("instructions") or []) if op.get("instructions") else None
+                conn.execute(
+                    "INSERT INTO standing_meals(person, meal, weekdays, name, brand, serving_qty, serving_unit, "
+                    "servings_planned, calories, protein, carbs, fat, sodium, fiber, sugar, source, ingredients, instructions, start_date) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        person,
+                        op["meal"],
+                        op.get("weekdays") or "0,1,2,3,4,5,6",
+                        op["name"],
+                        None,
+                        1.0,
+                        "serving",
+                        1.0,
+                        num(op.get("calories"), 0),
+                        num(op.get("protein"), 0),
+                        num(op.get("carbs"), 0),
+                        num(op.get("fat"), 0),
+                        num(op.get("sodium"), 0),
+                        num(op.get("fiber"), 0),
+                        num(op.get("sugar"), 0),
+                        "coach",
+                        ing_json,
+                        inst_json,
+                        op.get("start_date"),
+                    ),
+                )
+            elif op["action"] == "skip":
+                conn.execute(
+                    "INSERT OR IGNORE INTO standing_meal_skips(person, standing_id, date) VALUES (?,?,?)",
+                    (person, op["standing_id"], op["date"]),
+                )
+            elif op["action"] == "remove":
+                conn.execute(
+                    "DELETE FROM standing_meals WHERE id=? AND person=?",
+                    (op["standing_id"], person),
+                )
+            applied += 1
+        conn.commit()
+        conn.close()
+        card["status"] = "applied"
+        card["applied_count"] = applied
+        self._coach_set_card(person, mid, card)
+        self._json({"ok": True, "applied": applied})
+
+    def h_post_coach_apply_shopping_list(self, body):
+        person = self._coach_person(body)
+        mid = int(num(body.get("message_id"), 0))
+        card = self._coach_card(person, mid, "shopping_list_proposal") if person else None
+        if not card:
+            return self._error("card not found", 404)
+        if card.get("status") == "applied":
+            return self._error("already sent")
+        if not HA_URL or not HA_TOKEN:
+            return self._error("shopping list isn't configured on this server", 501)
+        items = card.get("items") or []
+        include = body.get("include")
+        idxs = [i for i in range(len(items)) if include is None or i in include]
+        if not idxs:
+            return self._error("nothing selected")
+        try:
+            existing = {_normalize_shopping_label(s) for s in _ha_get_active_shopping_items()}
+        except (urllib.error.URLError, TimeoutError) as e:
+            return self._error(f"could not reach Home Assistant: {e}", 502)
+        added = 0
+        skipped = 0
+        errors = []
+        for i in idxs:
+            label = (items[i].get("label") or "").strip()
+            if not label:
+                continue
+            norm = _normalize_shopping_label(label)
+            if norm in existing:
+                skipped += 1
+                continue
+            try:
+                _ha_add_shopping_item(label)
+                added += 1
+                existing.add(norm)
+            except (urllib.error.URLError, TimeoutError) as e:
+                errors.append(str(e))
+        if errors and added == 0 and skipped == 0:
+            return self._error(f"could not reach Home Assistant: {errors[0]}", 502)
+        card["status"] = "applied"
+        card["added"] = added
+        card["skipped"] = skipped
+        self._coach_set_card(person, mid, card)
+        self._json({"ok": True, "added": added, "skipped": skipped, "errors": errors})
+
+    def h_post_coach_apply_workout_calendar(self, body):
+        person = self._coach_person(body)
+        mid = int(num(body.get("message_id"), 0))
+        card = self._coach_card(person, mid, "workout_plan_proposal") if person else None
+        if not card:
+            return self._error("card not found", 404)
+        if card.get("status") == "applied":
+            return self._error("already applied")
+        days = card.get("days") or []
+        removes = card.get("remove") or []
+        inc_days = body.get("include_days")
+        inc_removes = body.get("include_removes")
+        day_idxs = [i for i in range(len(days)) if inc_days is None or i in inc_days]
+        rem_idxs = [i for i in range(len(removes)) if inc_removes is None or i in inc_removes]
+        if not day_idxs and not rem_idxs:
+            return self._error("nothing selected")
+        conn = get_db()
+        applied = 0
+        for i in rem_idxs:
+            rm = removes[i]
+            if rm.get("id"):
+                conn.execute(
+                    "DELETE FROM planned_exercises WHERE id=? AND person=?",
+                    (rm["id"], person),
+                )
+            elif rm.get("date") and rm.get("activity") == "*":
+                conn.execute(
+                    "DELETE FROM planned_exercises WHERE person=? AND date=?",
+                    (person, rm["date"]),
+                )
+            elif rm.get("date") and rm.get("activity"):
+                conn.execute(
+                    "DELETE FROM planned_exercises WHERE person=? AND date=? AND lower(activity) LIKE ?",
+                    (person, rm["date"], f"%{rm['activity'].lower()}%"),
+                )
+            applied += 1
+        for i in day_idxs:
+            day = days[i]
+            if day.get("replace_day"):
+                conn.execute(
+                    "DELETE FROM planned_exercises WHERE person=? AND date=?",
+                    (person, day["date"]),
+                )
+            for it in day.get("items") or []:
+                conn.execute(
+                    "INSERT INTO planned_exercises(person, date, time, activity, duration_min, notes) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (
+                        person,
+                        day["date"],
+                        it.get("time") or None,
+                        it["activity"],
+                        num(it.get("duration_min"), 0),
+                        it.get("notes") or None,
+                    ),
+                )
+                applied += 1
+        conn.commit()
+        conn.close()
+        card["status"] = "applied"
+        card["applied_count"] = applied
+        self._coach_set_card(person, mid, card)
+        self._json({"ok": True, "applied": applied})
+
+    def h_post_coach_apply_health_log(self, body):
+        person = self._coach_person(body)
+        mid = int(num(body.get("message_id"), 0))
+        card = self._coach_card(person, mid, "health_log_proposal") if person else None
+        if not card:
+            return self._error("card not found", 404)
+        if card.get("status") == "logged":
+            return self._error("already logged")
+        entries = card.get("entries") or []
+        include = body.get("include")
+        idxs = [i for i in range(len(entries)) if include is None or i in include]
+        if not idxs:
+            return self._error("nothing selected")
+        conn = get_db()
+        saved = 0
+        for i in idxs:
+            e = entries[i]
+            k = e.get("kind")
+            if k == "water":
+                if e.get("mode") == "set":
+                    conn.execute(
+                        "INSERT INTO water_entries(person, date, oz) VALUES (?,?,?) "
+                        "ON CONFLICT(person, date) DO UPDATE SET oz = excluded.oz",
+                        (person, e["date"], num(e["oz"], 0)),
+                    )
+                else:
+                    conn.execute(
+                        "INSERT INTO water_entries(person, date, oz) VALUES (?,?,?) "
+                        "ON CONFLICT(person, date) DO UPDATE SET oz = oz + excluded.oz",
+                        (person, e["date"], num(e["oz"], 0)),
+                    )
+                saved += 1
+            elif k == "weight":
+                conn.execute(
+                    "INSERT INTO weight_entries(person, date, lb) VALUES (?,?,?) "
+                    "ON CONFLICT(person, date) DO UPDATE SET lb = excluded.lb",
+                    (person, e["date"], num(e["lb"], 0)),
+                )
+                saved += 1
+            elif k == "bp":
+                conn.execute(
+                    "INSERT INTO bp_readings(person, date, time, systolic, diastolic, pulse, notes) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (
+                        person,
+                        e["date"],
+                        e.get("time"),
+                        int(e["systolic"]),
+                        int(e["diastolic"]),
+                        e.get("pulse"),
+                        e.get("notes"),
+                    ),
+                )
+                saved += 1
+            elif k == "glucose":
+                conn.execute(
+                    "INSERT INTO glucose_entries(person, date, time, reading_mgdl, a1c_pct, context, notes) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (
+                        person,
+                        e["date"],
+                        e.get("time"),
+                        e.get("reading_mgdl"),
+                        e.get("a1c_pct"),
+                        e.get("context"),
+                        e.get("notes"),
+                    ),
+                )
+                saved += 1
+            elif k == "sleep":
+                conn.execute(
+                    "INSERT INTO sleep_entries(person, date, bedtime, wake_time, duration_hours, quality, notes) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (
+                        person,
+                        e["date"],
+                        e.get("bedtime"),
+                        e.get("wake_time"),
+                        num(e["duration_hours"], 0),
+                        e.get("quality"),
+                        e.get("notes"),
+                    ),
+                )
+                saved += 1
+            elif k == "medication":
+                conn.execute(
+                    "INSERT INTO medication_log(person, medication_id, name, dosage, date, time, notes) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (
+                        person,
+                        e.get("medication_id"),
+                        e["name"],
+                        e.get("dosage"),
+                        e["date"],
+                        e.get("time") or "08:00",
+                        e.get("notes"),
+                    ),
+                )
+                saved += 1
+        conn.commit()
+        conn.close()
+        card["status"] = "logged"
+        card["logged_count"] = saved
+        self._coach_set_card(person, mid, card)
+        self._json({"ok": True, "saved": saved})
+
     def h_post_coach_dismiss(self, body):
         person = self._coach_person(body)
         mid = int(num(body.get("message_id"), 0))
@@ -4390,7 +6000,7 @@ class CoachHandlers:
         if (
             not row
             or not row["payload"]
-            or row["kind"] not in ("log_proposal", "exercise_proposal", "targets", "workout_plan")
+            or row["kind"] not in COACH_CARD_KINDS
         ):
             return self._error("card not found", 404)
         card = json.loads(row["payload"])
@@ -5060,6 +6670,14 @@ class Handler(CoachHandlers, CoachLabelHandlers, BaseHTTPRequestHandler):
             self.h_post_coach_apply_targets(body)
         elif path == "/api/coach/apply-workout-plan":
             self.h_post_coach_apply_workout_plan(body)
+        elif path == "/api/coach/apply-meal-plan":
+            self.h_post_coach_apply_meal_plan(body)
+        elif path == "/api/coach/apply-shopping-list":
+            self.h_post_coach_apply_shopping_list(body)
+        elif path == "/api/coach/apply-workout-calendar":
+            self.h_post_coach_apply_workout_calendar(body)
+        elif path == "/api/coach/apply-health-log":
+            self.h_post_coach_apply_health_log(body)
         elif path == "/api/coach/mode":
             self.h_post_coach_mode(body)
         elif path == "/api/coach/dismiss":
