@@ -755,7 +755,7 @@
     await window.renderVisualGuide(wgWeekData ? wgWeekData.week_start : null);
   }
 
-  const WG_IMG_VER = '20261226-hd1';
+  const WG_IMG_VER = '20261226-hd2';
   const wgImgUrl = slug => `/exercises/${wgEsc(slug || 'warmup')}.webp?v=${WG_IMG_VER}`;
 
   function renderView() {

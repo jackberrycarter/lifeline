@@ -8,6 +8,18 @@
 
 ---
 
+## `2026.12.26.5` — HD Exercise Art (Batch 2: All Stretches + Strength/Core + Yoga)
+
+### Plain-English Highlights
+- **14 more exercise illustrations upgraded to razor-sharp HD:** Every remaining stretch (Neck Tilt, Cross-Body Shoulder, Standing Quad, Standing Calf), 8 of 9 strength & core moves (Goblet Squat, Overhead Press, Suitcase Carry, Kettlebell Row, Kettlebell Swing, Push-Up, Sit-Up, Forearm Plank), plus 2 yoga poses (Warrior II, Bridge) are now crisp high-resolution WebPs in the exact same style and character — bringing the total upgraded set to **25 HD illustrations**.
+- **Automatic browser refresh:** Bumped the Visual Guide image version stamp so browsers immediately load the sharp new illustrations instead of stale cached copies.
+
+### Technical Details (For AI Assistants)
+- **Files changed:** `static/exercises/*.webp` (14 files: `stretch_neck_tilt`, `stretch_shoulder`, `stretch_quad`, `stretch_calf`, `goblet_squat`, `overhead_press`, `suitcase_carry`, `kb_row`, `kb_swing`, `pushup`, `situp`, `plank`, `yoga_warrior2`, `yoga_bridge`), `static/workout-guide.js` (`WG_IMG_VER = '20261226-hd2'`), `version.json`.
+- **Remaining art queued for next batch:** 1 strength move (`tricep_ext`), 6 yoga poses (`yoga_mountain`, `yoga_warrior1`, `yoga_low_lunge`, `yoga_downdog`, `yoga_twist`, `yoga_sphinx`), plus 12 future-progression moves.
+
+---
+
 ## `2026.12.26.4` — Native Google Gemini API Support (Coach, Workout Generator & Label Photos)
 
 ### Plain-English Highlights

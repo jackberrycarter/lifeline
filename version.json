@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.26.4",
+  "version": "2026.12.26.5",
   "released": "2026-12-26",
-  "summary": "Added native Google Gemini API support (GEMINI_API_KEY / GEMINI_MODEL) for the Coach tab, weekly workout generator, and nutrition-label photo scanning, with automatic fallback to Claude and local Ollama."
+  "summary": "Upgraded 14 more Visual Guide exercise illustrations to razor-sharp HD WebP (all remaining stretches, 8 of 9 strength/core moves, plus Warrior II & Bridge yoga poses) with cache-busting."
 }
