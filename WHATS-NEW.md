@@ -27,6 +27,22 @@
 
 ---
 
+## `2026.12.26.6` — HD Yoga Art + 4 New Progression Exercises (Batch 3)
+
+### Plain-English Highlights
+- **5 more yoga poses upgraded to razor-sharp HD:** Warrior I, Low Lunge, Downward Dog, Supine Spinal Twist, and Sphinx Pose are now crisp high-res WebPs (8 of 9 yoga poses are now HD — **34 total HD illustrations** across the app!).
+- **4 brand-new progression exercises added with full illustrated Visual Guide cards, form cues & rest timers:**
+  - **Kettlebell Lunges**
+  - **Bulgarian Split Squat**
+  - **Diamond Pushups**
+  - **Kettlebell Gorilla Rows**
+
+### Technical Details (For AI Assistants)
+- **Files changed:** `static/exercises/*.webp` (9 files: `yoga_warrior1`, `yoga_low_lunge`, `yoga_downdog`, `yoga_twist`, `yoga_sphinx`, `kb_lunge`, `bulgarian_split_squat`, `diamond_pushup`, `kb_gorilla_row`), `workout_guide.py` (new matchers + form cues + timers for Bulgarian Split Squat, Kettlebell Lunges, Diamond Pushups, and Kettlebell Gorilla Rows), `static/workout-guide.js` (`WG_IMG_VER = '20261226-hd3'`), `version.json`.
+- **Remaining art for final polish batch:** 2 existing moves (`tricep_ext`, `yoga_mountain`) + 8 future-progression moves (`decline_pushup`, `single_leg_rdl`, `kb_clean_press`, `kb_floor_press`, `weighted_situp`, `side_plank`, `kb_russian_twist`, `kb_rack_carry`).
+
+---
+
 ## `2026.12.26.5` — HD Exercise Art (Batch 2: All Stretches + Strength/Core + Yoga)
 
 ### Plain-English Highlights

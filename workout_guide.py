@@ -858,13 +858,33 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
             ],
             "timers": [{"label": "45s Rest", "sec": 45, "sub": "Relax hips and breathe steady"}],
         }
-    elif "lunge" in low or "split squat" in low:
-        n_sets, badge = _fmt_rep_badge(raw, 3, 10, "/LEG", "60s REST")
+    elif "bulgarian" in low or "split squat" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 10, "/LEG", "60–90s REST")
+        w_lbl = _extract_weight_label(raw)
         card = {
-            "title": "Split Squats" if "split" in low else "Lunges",
+            "title": f"Bulgarian Split Squat ({w_lbl})" if w_lbl else "Bulgarian Split Squat",
             "badge": badge,
             "badge_tone": "work",
-            "icon": "lunges",
+            "icon": "bulgarian_split_squat",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Rest rear laces on a low bench, torso tall, front knee tracking over ankle",
+                "Lower back knee under control and drive through front heel on an exhale",
+            ],
+            "timers": [
+                {"label": "60s Rest", "sec": 60, "sub": "Shake out quads and switch legs fresh"},
+                {"label": "90s Rest", "sec": 90, "sub": "Full leg recovery before next set"},
+            ],
+        }
+    elif "lunge" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 10, "/LEG", "60s REST")
+        w_lbl = _extract_weight_label(raw)
+        is_kb = "kb" in low or "kettlebell" in low or "goblet" in low or bool(w_lbl)
+        card = {
+            "title": (f"Kettlebell Lunges ({w_lbl})" if w_lbl else "Kettlebell Lunges") if is_kb else "Lunges",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "kb_lunge" if is_kb else "lunges",
             "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
             "cues": [
                 "Torso tall, front knee stacked over ankle, lower back knee with control",
@@ -936,6 +956,20 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
                 {"label": f"{hold_s}s Hold", "sec": hold_s, "sub": "Straight body line — breathe slow and steady", "primary": True},
                 {"label": "60s Rest", "sec": 60, "sub": "Relax shoulders and catch your breath"},
             ],
+        }
+    elif ("diamond" in low or "close-grip" in low or "close grip" in low) and ("pushup" in low or "push-up" in low or "push up" in low):
+        n_sets, badge = _fmt_rep_badge(raw, 3, 10, "", "60s REST")
+        card = {
+            "title": "Diamond Pushups",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "diamond_pushup",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Thumbs and index fingers together under center of chest, rigid plank line",
+                "Keep elbows tucked close to your ribs and exhale smoothly on the press",
+            ],
+            "timers": [{"label": "60s Rest", "sec": 60, "sub": "Shake out triceps and wrists"}],
         }
     elif "pushup" in low or "push-up" in low or "push up" in low:
         n_sets, badge = _fmt_rep_badge(raw, 3, 12, "", "60s REST")
@@ -1033,6 +1067,24 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
                 "Exhale on the pull, lower slowly under control — no swinging your lower back",
             ],
             "timers": [{"label": "60s Rest", "sec": 60, "sub": "Shake out traps, shoulders & grip"}],
+        }
+    elif "gorilla row" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 10, "/ARM", "60–90s REST")
+        w_lbl = _extract_weight_label(raw)
+        card = {
+            "title": f"Kettlebell Gorilla Rows ({w_lbl})" if w_lbl else "Kettlebell Gorilla Rows",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "kb_gorilla_row",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Wide athletic stance, hips pushed back, flat strong spine over both bells",
+                "Press one hand firmly into the grounded bell while rowing the other toward your hip",
+            ],
+            "timers": [
+                {"label": "60s Rest", "sec": 60, "sub": "Stand tall and shake out grip & back"},
+                {"label": "90s Rest", "sec": 90, "sub": "Full recovery between heavy sets"},
+            ],
         }
     elif "row" in low:
         n_sets, badge = _fmt_rep_badge(raw, 3, 12, "/ARM", "60s REST")
