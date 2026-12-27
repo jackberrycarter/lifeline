@@ -781,11 +781,13 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
         }
     elif "russian twist" in low or "torso twist" in low:
         n_sets, badge = _fmt_rep_badge(raw, 3, 20, "", "45s REST")
+        w_lbl = _extract_weight_label(raw)
+        is_kb = "kb" in low or "kettlebell" in low or "weighted" in low or bool(w_lbl)
         card = {
-            "title": "Russian Twists",
+            "title": (f"Kettlebell Russian Twists ({w_lbl})" if w_lbl else "Kettlebell Russian Twists") if is_kb else "Russian Twists",
             "badge": badge,
             "badge_tone": "work",
-            "icon": "russian_twist",
+            "icon": "kb_russian_twist" if is_kb else "russian_twist",
             "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
             "cues": [
                 "Lean torso back ~45° with a tall spine (heels down or hovered)",
@@ -957,6 +959,20 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
                 {"label": "60s Rest", "sec": 60, "sub": "Relax shoulders and catch your breath"},
             ],
         }
+    elif "decline" in low and ("pushup" in low or "push-up" in low or "push up" in low):
+        n_sets, badge = _fmt_rep_badge(raw, 3, 10, "", "60s REST")
+        card = {
+            "title": "Decline Pushups",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "decline_pushup",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Elevate feet on a sturdy low bench, hands stacked under shoulders, rigid core",
+                "Lower chest under control with elbows ~45° and exhale strong on the press",
+            ],
+            "timers": [{"label": "60s Rest", "sec": 60, "sub": "Shake out upper chest & shoulders"}],
+        }
     elif ("diamond" in low or "close-grip" in low or "close grip" in low) and ("pushup" in low or "push-up" in low or "push up" in low):
         n_sets, badge = _fmt_rep_badge(raw, 3, 10, "", "60s REST")
         card = {
@@ -1005,6 +1021,57 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
                 {"label": "90s Rest", "sec": 90, "sub": "Full leg recovery before next set"},
             ],
         }
+    elif "single-leg rdl" in low or "single leg rdl" in low or "romanian deadlift" in low or re.search(r"\brdl\b", low):
+        n_sets, badge = _fmt_rep_badge(raw, 3, 10, "/LEG", "60–90s REST")
+        w_lbl = _extract_weight_label(raw)
+        card = {
+            "title": f"Single-Leg RDL ({w_lbl})" if w_lbl else "Single-Leg RDL",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "single_leg_rdl",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Soften standing knee slightly, hinge hips straight back with flat neutral spine",
+                "Keep hips square to the floor and drive through standing heel to stand tall",
+            ],
+            "timers": [
+                {"label": "60s Rest", "sec": 60, "sub": "Shake out hamstrings and switch legs fresh"},
+                {"label": "90s Rest", "sec": 90, "sub": "Full posterior-chain recovery"},
+            ],
+        }
+    elif "clean" in low and "press" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 8, "/ARM", "60–90s REST")
+        w_lbl = _extract_weight_label(raw)
+        card = {
+            "title": f"Kettlebell Clean & Press ({w_lbl})" if w_lbl else "Kettlebell Clean & Press",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "kb_clean_press",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Zip bell smoothly into a tight front rack (straight wrist, elbow tucked to ribs)",
+                "Brace abs & glutes, press straight overhead to lockout, lower back to rack under control",
+            ],
+            "timers": [
+                {"label": "60s Rest", "sec": 60, "sub": "Catch breath and switch arms fresh"},
+                {"label": "90s Rest", "sec": 90, "sub": "Full recovery between heavy sets"},
+            ],
+        }
+    elif "floor press" in low:
+        n_sets, badge = _fmt_rep_badge(raw, 3, 10, "/ARM", "60s REST")
+        w_lbl = _extract_weight_label(raw)
+        card = {
+            "title": f"Kettlebell Floor Press ({w_lbl})" if w_lbl else "Kettlebell Floor Press",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "kb_floor_press",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Lie on back with knees bent, upper arm angled ~45° from ribs, straight wrist",
+                "Press smoothly to lockout over chest, tap triceps softly to floor — no bouncing",
+            ],
+            "timers": [{"label": "60s Rest", "sec": 60, "sub": "Switch sides cleanly and breathe steady"}],
+        }
     elif "overhead press" in low or "shoulder press" in low:
         n_sets, badge = _fmt_rep_badge(raw, 3, 8, "/ARM" if "kb" in low or "kettlebell" in low else "", "60–90s REST")
         w_lbl = _extract_weight_label(raw)
@@ -1037,6 +1104,21 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
                 "Lower slowly behind head and extend straight up on an exhale",
             ],
             "timers": [{"label": "60s Rest", "sec": 60, "sub": "Shake out triceps"}],
+        }
+    elif ("weighted" in low or "kb" in low or "kettlebell" in low) and ("situp" in low or "sit-up" in low or "sit up" in low):
+        n_sets, badge = _fmt_rep_badge(raw, 3, 12, "", "60s REST")
+        w_lbl = _extract_weight_label(raw)
+        card = {
+            "title": f"Weighted Situps ({w_lbl})" if w_lbl else "Weighted Situps",
+            "badge": badge,
+            "badge_tone": "work",
+            "icon": "weighted_situp",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Hug weight tight against upper chest, knees bent and feet anchored on mat",
+                "Curl up smoothly on an exhale and lower vertebra by vertebra under control",
+            ],
+            "timers": [{"label": "60s Rest", "sec": 60, "sub": "Set bell safely aside and relax core"}],
         }
     elif "situp" in low or "sit-up" in low or "sit up" in low:
         n_sets, badge = _fmt_rep_badge(raw, 3, 15, "", "60s REST")
@@ -1130,6 +1212,25 @@ def _build_cards_for_activity(row: dict) -> tuple[list[dict], dict | None]:
                 "Curl smoothly up on an exhale, lower under control",
             ],
             "timers": [{"label": "60s Rest", "sec": 60, "sub": "Relax forearms and grip"}],
+        }
+    elif "rack carry" in low:
+        n_sets = _extract_sets_count(raw, 3)
+        hold_s = _extract_hold_seconds(raw) or 40
+        w_lbl = _extract_weight_label(raw)
+        card = {
+            "title": f"Front-Rack Carry ({w_lbl})" if w_lbl else "Front-Rack Carry",
+            "badge": f"{n_sets} × {hold_s}s / SIDE • 60s REST",
+            "badge_tone": "work",
+            "icon": "kb_rack_carry",
+            "sets": [f"Set {i}" for i in range(1, n_sets + 1)],
+            "cues": [
+                "Tuck bell snug in front rack (thumb by collarbone, vertical forearm, straight wrist)",
+                "Walk tall with ribs locked down and shoulders dead level — breathe behind the brace",
+            ],
+            "timers": [
+                {"label": f"{hold_s}s Carry", "sec": hold_s, "sub": "Tall posture — keep ribs stacked over hips", "primary": True},
+                {"label": "60s Rest", "sec": 60, "sub": "Lower bell smoothly and switch sides"},
+            ],
         }
     elif "suitcase" in low or "carry" in low:
         n_sets = _extract_sets_count(raw, 3)

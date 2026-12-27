@@ -27,6 +27,26 @@
 
 ---
 
+## `2026.12.27.1` — Full 44-Illustration HD Exercise Art Pack Complete!
+
+### Plain-English Highlights
+- **Every single Visual Guide illustration is now razor-sharp HD!** Finished the last 2 original remasters (**Overhead Tricep Extension** and **Mountain Breath** yoga) — all 32 original exercises, stretches, warm-ups, and 9 yoga poses are now crisp, unified high-resolution WebPs.
+- **8 more progression exercises added (all 12 future-progression moves now live!)** with full Visual Guide matchers, form cues, and rest/hold timers:
+  - **Decline Pushups**
+  - **Single-Leg RDL**
+  - **Kettlebell Clean & Press**
+  - **Kettlebell Floor Press**
+  - **Weighted Situps**
+  - **Side Plank** (HD upgrade)
+  - **Kettlebell Russian Twists**
+  - **Front-Rack Carry**
+
+### Technical Details (For AI Assistants)
+- **Files changed:** `static/exercises/*.webp` (10 files: `tricep_ext`, `yoga_mountain`, `decline_pushup`, `single_leg_rdl`, `kb_clean_press`, `kb_floor_press`, `weighted_situp`, `side_plank`, `kb_russian_twist`, `kb_rack_carry`), `workout_guide.py` (8 new/upgraded exercise matchers, cues, and timers), `static/workout-guide.js` (`WG_IMG_VER = '20261227-hd4'`), `version.json`.
+- **Total HD art set:** 44 crisp ~812px WebP illustrations in a single cohesive style ready for progressive overload and custom AI-generated workouts.
+
+---
+
 ## `2026.12.26.6` — HD Yoga Art + 4 New Progression Exercises (Batch 3)
 
 ### Plain-English Highlights
