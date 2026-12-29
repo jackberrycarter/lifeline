@@ -817,10 +817,7 @@
       <div class="section-label" style="margin-top:0" id="homeWeightCardLabel">Weight trend (last 7 days)</div>
       <div id="homeWeightChartHost"></div>
     </div>
-    <div class="home-split">
-      <div class="card" id="homeSynopsisCard"></div>
-      <div class="card" id="homeWorkoutCard"></div>
-    </div>
+    <div class="card" id="homeWorkoutCard"></div>
   </div>
 
   <!-- COACH VIEW -->
@@ -2015,56 +2012,8 @@ async function renderHome(){
     document.getElementById('homeWeightCardLabel').textContent = 'Weight trend (last 7 days)';
     drawLineChart(document.getElementById('homeWeightChartHost'), weekWeightPts, p => conv(p.y));
   }
-  renderHealthSynopsis();
   renderWorkoutSuggestion();
   renderPersonalRecords();
-}
-
-// ---- health synopsis (LLM-written checkup on the last 7 days) ----
-async function renderHealthSynopsis(force){
-  if(!currentPerson) return;
-  const card = document.getElementById('homeSynopsisCard');
-  if(!card.dataset.built){
-    card.innerHTML = `
-      <div class="row" style="justify-content:space-between; align-items:center">
-        <div class="section-label" style="margin-top:0">Your 7-day checkup</div>
-        <button id="synopsisRefreshBtn" class="secondary">Refresh</button>
-      </div>
-      <div id="synopsisBody"><div class="empty">Loading…</div></div>
-      <p class="sub" id="synopsisMeta" style="margin-top:8px"></p>`;
-    document.getElementById('synopsisRefreshBtn').addEventListener('click', () => renderHealthSynopsis(true));
-    card.dataset.built = '1';
-  }
-  if(force) document.getElementById('synopsisBody').innerHTML = '<div class="empty">Generating with the local AI…</div>';
-  try{
-    const url = `/api/health-synopsis?person=${encodeURIComponent(currentPerson)}&client_date=${localDateStr()}${force ? '&force=1' : ''}`;
-    const res = await api(url);
-    renderSynopsisBody(res);
-  } catch(err){
-    document.getElementById('synopsisBody').innerHTML =
-      `<div class="empty">Could not generate a checkup right now (${err.message}). Try Refresh once Ollama is reachable.</div>`;
-    document.getElementById('synopsisMeta').textContent = '';
-  }
-}
-
-function synopsisListHtml(items){
-  if(!items || items.length === 0) return '<div class="empty">Nothing to report yet.</div>';
-  return '<ul style="margin:6px 0; padding-left:20px">' + items.map(i => `<li style="margin-bottom:4px">${i}</li>`).join('') + '</ul>';
-}
-
-function renderSynopsisBody(res){
-  document.getElementById('synopsisBody').innerHTML = `
-    <div style="margin-bottom:14px">
-      <strong style="color:var(--accent2)">Going well</strong>
-      ${synopsisListHtml(res.going_well)}
-    </div>
-    <div>
-      <strong style="color:var(--warn)">Needs attention</strong>
-      ${synopsisListHtml(res.needs_attention)}
-    </div>`;
-  document.getElementById('synopsisMeta').textContent = res.stale
-    ? `Showing the last available checkup from ${res.generated_date} — local AI unreachable for a fresh one (is Ollama running?)`
-    : `Based on the last 7 days · generated ${res.generated_date === localDateStr() ? 'today' : res.generated_date}`;
 }
 
 // ---- Home workout routine (mirrors real Workout tab calendar; AI suggestion only if empty/requested) ----
