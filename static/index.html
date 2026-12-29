@@ -2261,7 +2261,7 @@ async function renderPersonalRecords(){
   const ws = res.workout_streak || {best:0, current:0};
   if(ws.best > 0){
     const sub = ws.active_record
-      ? 'Active now · 1 more day beats it'
+      ? (ws.start ? `Active now · since ${_prShortDate(ws.start, todayIso)}` : 'Active now · keep it going')
       : `Current: ${ws.current} ${daysWord(ws.current)} · ${_prDateRange(ws.start, ws.end, todayIso)}`;
     tiles.push({
       label: '💪 Best workout streak',
@@ -2277,7 +2277,7 @@ async function renderPersonalRecords(){
   const fs = res.food_streak_record || {best:0, current:0};
   if(fs.best > 0){
     const sub = fs.active_record
-      ? 'Active now · 1 more day beats it'
+      ? (fs.start ? `Active now · since ${_prShortDate(fs.start, todayIso)}` : 'Active now · keep it going')
       : `Current: ${fs.current} ${daysWord(fs.current)} · ${_prDateRange(fs.start, fs.end, todayIso)}`;
     tiles.push({
       label: '🔥 Best food streak',
