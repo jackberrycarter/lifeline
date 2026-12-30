@@ -1,5 +1,7 @@
 # Lifeline
 
+> **Part of Ownline Labs** — *Local-first apps you actually own.*
+
 **[View Full-Screen Screenshot Gallery](https://jackberrycarter.github.io/lifeline/)** · **[What's New & AI Handoff Notes (`WHATS-NEW.md`)](WHATS-NEW.md)**
 
 A self-hosted nutrition, fitness, and health tracker — the kind of thing a
@@ -10,8 +12,6 @@ and it can use a local LLM instead of a paid API.
 > **[`WHATS-NEW.md`](WHATS-NEW.md)** — it has a plain-English summary for you
 > plus a structured technical changelog for your AI so it can brief you on
 > every new feature and update cleanly.
-
-*(Companion to [Cashline](https://github.com/jackberrycarter/cashline), a self-hosted personal budget tracker.)*
 
 ## Easy Install (Windows 11, Linux, or Docker)
 
@@ -202,6 +202,18 @@ The backend is pure Python stdlib (`server.py` + `workout_guide.py` using `http.
 install. Data lives in a single SQLite file. The frontend is one HTML file
 with vanilla JS and no build step. Multi-person support (no login, just a
 name picker) is built in for households.
+
+## The Ownline Labs Suite
+
+Local-first, self-hosted apps built to run on hardware you own — no subscriptions, no cloud lock-in.
+
+| App | Domain | What it does |
+|---|---|---|
+| **[Cashline](https://github.com/jackberrycarter/cashline)** | Money | Household cash-flow register, envelope budget, bank sync & AI Coach |
+| **Lifeline** *(this app)* | Health | Nutrition, weight & workout tracker with label scanning & AI Coach |
+| **[Homeline](https://github.com/jackberrycarter/homeline)** | Home | Home Assistant live-wallpaper dashboard & local private voice stack |
+| **[Streamline](https://github.com/jackberrycarter/streamline)** | Media | Self-managing Plex media autopilot, curation & safe space reclaimer |
+| **[Playline](https://github.com/jackberrycarter/playline)** | Gaming | PlayStation playtime tracker, trophy face-offs & squad leaderboard |
 
 ## License
 
