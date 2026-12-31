@@ -1,6 +1,6 @@
 # Lifeline
 
-> **Part of Ownline Labs** — *Local-first apps you actually own.*
+> **Part of [Ownline Labs](https://github.com/ownlinelabs)** — *Local-first apps you actually own.*
 
 **[View Full-Screen Screenshot Gallery](https://jackberrycarter.github.io/lifeline/)** · **[What's New & AI Handoff Notes (`WHATS-NEW.md`)](WHATS-NEW.md)**
 
