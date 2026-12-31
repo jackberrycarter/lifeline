@@ -2,7 +2,7 @@
 
 > **Part of [Ownline Labs](https://github.com/ownlinelabs)** — *Local-first apps you actually own.*
 
-**[View Full-Screen Screenshot Gallery](https://jackberrycarter.github.io/lifeline/)** · **[What's New & AI Handoff Notes (`WHATS-NEW.md`)](WHATS-NEW.md)**
+**[View Full-Screen Screenshot Gallery](https://ownlinelabs.github.io/lifeline/)** · **[What's New & AI Handoff Notes (`WHATS-NEW.md`)](WHATS-NEW.md)**
 
 A self-hosted nutrition, fitness, and health tracker — the kind of thing a
 $20/mo app sells you, except it's yours, it runs on hardware you already own,
@@ -53,7 +53,7 @@ existing health database untouched, and prints the link to open the Setup Wizard
 ### Docker Compose (optional — great for NAS/servers or LAN HTTPS)
 
 ```bash
-git clone https://github.com/jackberrycarter/lifeline.git
+git clone https://github.com/ownlinelabs/lifeline.git
 cd lifeline
 docker compose up -d --build
 ```
@@ -79,7 +79,7 @@ folder and are **never overwritten** during an update.
   again, and adds the new in-app **Updates** button and Start Menu updater.
 - **Docker Compose:** `git pull && docker compose up -d --build`
 - **With an AI coding assistant:** Just ask it to update Lifeline from
-  `https://github.com/jackberrycarter/lifeline` and read `WHATS-NEW.md` to
+  `https://github.com/ownlinelabs/lifeline` and read `WHATS-NEW.md` to
   explain what changed — re-running the installer on an existing install is
   completely non-interactive.
 
@@ -218,11 +218,11 @@ Local-first, self-hosted apps built to run on hardware you own — no subscripti
 
 | App | Domain | What it does |
 |---|---|---|
-| **[Cashline](https://github.com/jackberrycarter/cashline)** | Money | Household cash-flow register, envelope budget, bank sync & AI Coach |
+| **[Cashline](https://github.com/ownlinelabs/cashline)** | Money | Household cash-flow register, envelope budget, bank sync & AI Coach |
 | **Lifeline** *(this app)* | Health | Nutrition, weight & workout tracker with label scanning & AI Coach |
-| **[Homeline](https://github.com/jackberrycarter/homeline)** | Home | Home Assistant live-wallpaper dashboard & local private voice stack |
-| **[Streamline](https://github.com/jackberrycarter/streamline)** | Media | Self-managing Plex media autopilot, curation & safe space reclaimer |
-| **[Playline](https://github.com/jackberrycarter/playline)** | Gaming | PlayStation playtime tracker, trophy face-offs & squad leaderboard |
+| **[Homeline](https://github.com/ownlinelabs/homeline)** | Home | Home Assistant live-wallpaper dashboard & local private voice stack |
+| **[Streamline](https://github.com/ownlinelabs/streamline)** | Media | Self-managing Plex media autopilot, curation & safe space reclaimer |
+| **[Playline](https://github.com/ownlinelabs/playline)** | Gaming | PlayStation playtime tracker, trophy face-offs & squad leaderboard |
 
 ## License
 
