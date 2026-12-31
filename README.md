@@ -95,6 +95,15 @@ reviewed what came back, tested it against my own real data, and iterated.
 I'm being upfront about that because I think it's an interesting story on its
 own, not something to hide.
 
+## What's New (Dec 31, 2026)
+
+- **Big Screen / TV Mode & Hands-Free Guided Workouts:** New **TV Mode** button in the Visual Workout Guide opens a full-screen, across-the-room layout with huge timers, **Start Guided Sets** auto-run (prep → left/right sides → rest → auto-check sets → optional auto-advance to the next exercise), local spoken voice cues, and optional mic voice commands (*"pause"*, *"go"*, *"skip"*, *"next"*, *"back"*, *"done"*).
+- **Box Breathing (4-4-4-4):** Upgraded the post-workout meditation pacer to **Box Breathing** with a glowing animated square pacer, cycle counter, and spoken cues (`Inhale` → `Hold` → `Exhale` → `Hold`).
+- **5 Body-Only Resistance Band Exercises + HD Art:** Added custom illustrations and matchers for **Band Pull-Aparts**, **Band Oblique Side Bends**, **Band Shoulder Pass-Throughs**, **Standing Band Chest Press**, and **Band Bent-Over Rows** — zero doorway or metal-post anchors needed.
+- **Head-to-Toe Warm-Up & Cooldown Overhaul:** Replaced the old partial warm-up/cooldown with a complete **7-joint basic-training warm-up** (Neck → Shoulders → Arms → Torso → Hips → Knees → Ankles, all with new custom motion-arrow art) and an **8-stretch head-to-toe cooldown**.
+
+See **[`WHATS-NEW.md`](WHATS-NEW.md)** for the full release history.
+
 ## What it does
 
 - **First-run Setup Wizard & household profiles:** Fresh installs walk new

@@ -417,24 +417,6 @@
   justify-content: space-around;
   padding: 10px 14px;
 }
-.wg-art.wg-art-textonly {
-  background: var(--panel2);
-  border: 1.5px dashed var(--border);
-  min-height: 92px;
-  flex-direction: column;
-  gap: 4px;
-  text-align: center;
-  padding: 16px;
-}
-.wg-art-textonly-title {
-  font-size: 1.08rem;
-  font-weight: 800;
-  color: var(--accent);
-}
-.wg-art-textonly-sub {
-  font-size: 0.88rem;
-  color: var(--muted);
-}
 .wg-art-img-frame {
   background: #ffffff;
   border-radius: 12px;
@@ -761,4 +743,326 @@
   text-align: center;
   font-size: 0.9rem;
   color: var(--muted);
+}
+
+
+/* ============================================================
+ * BIG SCREEN / TV MODE (50" wall-mounted TV)
+ * ============================================================ */
+.wg-btn-tv {
+  background: linear-gradient(135deg, #ec4899, #8b5cf6);
+  color: #fff !important;
+  border-color: transparent !important;
+  font-weight: 800;
+}
+.wg-tv-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: none;
+  background: radial-gradient(circle at 20% 10%, #241338 0%, #0d0a16 65%, #07050c 100%);
+  color: #f8fafc;
+  padding: clamp(16px, 2.2vw, 34px);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.wg-tv-overlay.open { display: flex; }
+.wg-tv-stage {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  gap: clamp(14px, 1.8vw, 26px);
+}
+.wg-tv-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.wg-tv-meta { flex: 1; min-width: 0; }
+.wg-tv-kicker {
+  font-size: clamp(1rem, 1.35vw, 1.45rem);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #f472b6;
+  margin-bottom: 8px;
+}
+.wg-tv-progress {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.12);
+  overflow: hidden;
+}
+.wg-tv-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #ec4899, #22d3ee);
+  transition: width 0.25s ease;
+}
+.wg-tv-top-actions { display: flex; gap: 12px; flex-shrink: 0; }
+.wg-tv-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
+  gap: clamp(20px, 2.8vw, 44px);
+  align-items: center;
+}
+.wg-tv-left {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.wg-tv-art-frame {
+  width: 100%;
+  height: 100%;
+  max-height: 76vh;
+  background: #ffffff;
+  border-radius: 26px;
+  padding: clamp(12px, 1.8vw, 24px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 24px 64px rgba(0,0,0,0.55);
+  box-sizing: border-box;
+}
+.wg-tv-art-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.wg-tv-right {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(12px, 1.6vw, 22px);
+  min-width: 0;
+}
+.wg-tv-badge {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.2);
+  border: 2px solid rgba(245, 158, 11, 0.5);
+  color: #fbbf24;
+  font-size: clamp(0.95rem, 1.25vw, 1.35rem);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+.wg-tv-title {
+  margin: 0;
+  font-size: clamp(2rem, 3.6vw, 4rem);
+  line-height: 1.06;
+  font-weight: 900;
+  color: #ffffff;
+}
+.wg-tv-cues {
+  margin: 0;
+  padding-left: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: clamp(1.15rem, 1.65vw, 1.75rem);
+  line-height: 1.38;
+  color: #e2e8f0;
+}
+.wg-tv-sets { display: flex; flex-wrap: wrap; gap: 12px; }
+.wg-tv-set {
+  font-size: clamp(1.05rem, 1.35vw, 1.4rem);
+  font-weight: 800;
+  padding: 12px 22px;
+  border-radius: 14px;
+  background: rgba(255,255,255,0.08);
+  border: 2px solid rgba(255,255,255,0.2);
+  color: #fff;
+  cursor: pointer;
+}
+.wg-tv-set.done {
+  background: rgba(16, 185, 129, 0.25);
+  border-color: #10b981;
+  color: #6ee7b7;
+}
+.wg-tv-timer-card {
+  background: rgba(255,255,255,0.06);
+  border: 2px solid rgba(255,255,255,0.14);
+  border-radius: 22px;
+  padding: clamp(14px, 1.6vw, 22px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.wg-tv-digits {
+  font-size: clamp(2.8rem, 5vw, 5.4rem);
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #f472b6;
+  line-height: 1;
+}
+.wg-tv-digits.warn { color: #fbbf24; }
+.wg-tv-digits.done { color: #34d399; }
+.wg-tv-timer-btns, .wg-tv-pills, .wg-tv-nav-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.wg-tv-btn {
+  font-size: clamp(1rem, 1.25vw, 1.3rem);
+  font-weight: 800;
+  padding: 12px 20px;
+  border-radius: 14px;
+  border: 2px solid rgba(255,255,255,0.22);
+  background: rgba(255,255,255,0.09);
+  color: #ffffff;
+  cursor: pointer;
+}
+.wg-tv-btn:hover { background: rgba(255,255,255,0.18); }
+.wg-tv-btn-lg { padding: 14px 26px; font-size: clamp(1.1rem, 1.4vw, 1.45rem); }
+.wg-tv-btn-primary {
+  background: linear-gradient(135deg, #ec4899, #f43f5e);
+  border-color: transparent;
+}
+.wg-tv-btn-log {
+  background: #10b981;
+  border-color: transparent;
+  color: #052e16;
+}
+.wg-tv-pill {
+  font-size: clamp(0.95rem, 1.15vw, 1.2rem);
+  font-weight: 700;
+  padding: 9px 16px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(244,114,182,0.5);
+  background: rgba(244,114,182,0.15);
+  color: #fbcfe8;
+  cursor: pointer;
+}
+.wg-tv-keys {
+  text-align: center;
+  font-size: clamp(0.9rem, 1.1vw, 1.15rem);
+  color: rgba(255,255,255,0.58);
+}
+.wg-tv-box-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
+  width: 100%;
+}
+.wg-tv-box-sq {
+  position: relative;
+  width: min(52vh, 460px);
+  height: min(52vh, 460px);
+  border-radius: 26px;
+  border: 6px solid rgba(56, 189, 248, 0.35);
+  background: rgba(15, 23, 42, 0.72);
+  box-shadow: 0 0 60px rgba(56, 189, 248, 0.18);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+}
+.wg-tv-box-sq.p0 { border-color: #22d3ee; box-shadow: 0 0 90px rgba(34,211,238,0.45); }
+.wg-tv-box-sq.p1 { border-color: #fbbf24; box-shadow: 0 0 90px rgba(251,191,36,0.4); }
+.wg-tv-box-sq.p2 { border-color: #a78bfa; box-shadow: 0 0 90px rgba(167,139,250,0.45); }
+.wg-tv-box-sq.p3 { border-color: #34d399; box-shadow: 0 0 90px rgba(52,211,153,0.4); }
+.wg-tv-box-center { text-align: center; }
+.wg-tv-box-phase {
+  font-size: clamp(1.8rem, 2.8vw, 2.8rem);
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #e0f2fe;
+}
+.wg-tv-box-count {
+  font-size: clamp(4rem, 7vw, 6.8rem);
+  font-weight: 900;
+  line-height: 1.05;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+.wg-tv-box-cycles {
+  font-size: clamp(1.1rem, 1.4vw, 1.4rem);
+  font-weight: 700;
+  color: rgba(255,255,255,0.65);
+  margin-top: 6px;
+}
+.wg-tv-box-dot {
+  position: absolute;
+  left: 0%;
+  top: 0%;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 24px #38bdf8, 0 0 48px #38bdf8;
+}
+.wg-tv-edge {
+  position: absolute;
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: rgba(255,255,255,0.55);
+}
+.wg-tv-edge-t { top: -30px; left: 50%; transform: translateX(-50%); }
+.wg-tv-edge-b { bottom: -30px; left: 50%; transform: translateX(-50%); }
+.wg-tv-edge-r { right: -64px; top: 50%; transform: translateY(-50%) rotate(90deg); }
+.wg-tv-edge-l { left: -64px; top: 50%; transform: translateY(-50%) rotate(-90deg); }
+
+@media (max-width: 900px) {
+  .wg-tv-body { grid-template-columns: 1fr; overflow-y: auto; }
+  .wg-tv-art-frame { max-height: 36vh; }
+}
+
+
+/* Guided Auto-Run + Voice Commands */
+.wg-tv-btn-active {
+  background: rgba(16, 185, 129, 0.25) !important;
+  border-color: #10b981 !important;
+  color: #6ee7b7 !important;
+}
+.wg-tv-btn-guide {
+  background: linear-gradient(135deg, #10b981, #06b6d4) !important;
+  border-color: transparent !important;
+  color: #042f2e !important;
+  font-weight: 900 !important;
+}
+.wg-tv-phase-banner {
+  font-size: clamp(1rem, 1.35vw, 1.4rem);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #94a3b8;
+  text-transform: uppercase;
+}
+.wg-tv-phase-banner.kind-prep { color: #38bdf8; }
+.wg-tv-phase-banner.kind-work { color: #34d399; }
+.wg-tv-phase-banner.kind-rest { color: #fbbf24; }
+.wg-tv-phase-banner.kind-box { color: #c084fc; }
+.wg-tv-phase-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.1);
+  overflow: hidden;
+}
+.wg-tv-phase-bar {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #10b981, #38bdf8);
+  transition: width 0.25s linear;
+}
+.wg-tv-clock-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.wg-tv-upnext {
+  font-size: clamp(1rem, 1.25vw, 1.3rem);
+  font-weight: 700;
+  color: rgba(255,255,255,0.72);
 }

@@ -8,6 +8,25 @@
 
 ---
 
+## `2026.12.31.1` — Big Screen TV Mode, Guided Auto-Run, Box Breathing, Loop Bands & Head-to-Toe Warm-Up/Cooldown
+
+### Plain-English Highlights
+- **Big Screen / TV Mode (Visual Workout Guide):** Click the new **TV Mode** button next to Calendar View for a full-screen, across-the-room layout with huge text, big timers, crisp exercise art, progress bar, and keyboard shortcuts (`←`/`→` navigate, `Space` start/pause, `V` voice toggle, `Esc` exit).
+- **Hands-Free Guided Auto-Run:** Hit **Start Guided Sets** once and the workout runs straight through — `5s Get Ready` → `Left Side` → `5s Switch Sides` → `Right Side` → full `45–60s Rest` → repeats automatically for every set, checks off set pills as they finish, and optionally **Auto-Advances** to the next exercise with spoken voice cues.
+- **Voice Commands (Browser Mic):** Toggle **Mic On** inside TV Mode to control the session hands-free (*"pause"*, *"stop"*, *"go"*, *"resume"*, *"skip"*, *"next"*, *"back"*, *"done" / "log"*, *"repeat"*).
+- **Box Breathing (4-4-4-4) Pacer:** Upgraded post-workout breathing/meditation from 4-6 to **Box Breathing** — with a glowing animated square pacer in TV Mode (`INHALE` → `HOLD` → `EXHALE` → `HOLD`), cycle counter, and calm spoken cues.
+- **5 Body-Only Resistance Band Exercises + Custom HD Art:** Added long-loop resistance band matchers and custom matching illustrations (no door anchor or post required): **Band Pull-Aparts**, **Band Oblique Side Bends** (stand on band), **Band Shoulder Pass-Throughs**, **Standing Band Chest Press**, and **Band Bent-Over Rows** (stand on band). *(Note: metal-post anchored Pallof Press and Face Pulls were intentionally swapped out for body-anchored alternatives.)*
+- **Full Head-to-Toe Warm-Up & Cooldown Overhaul:**
+  - **Warm-Up (7 joint rotations)** with **7 refreshed custom illustrations featuring curved motion arrows**: Neck Rotations → Shoulder Rolls → Arm Circles → Standing Torso Twists → Hip Circles → Knee Circles → Ankle Rotations.
+  - **Cooldown (8 static holds)** from head to toe: Neck Side Tilt → Cross-Body Shoulder → Chest & Front-Shoulder Opener → Standing Side Reach → Quad → Hamstring → Calf & Achilles → Child's Pose.
+
+### Technical Details (For AI Assistants)
+- **Files changed:** `workout_guide.py`, `static/workout-guide.js` (`WG_IMG_VER = '20261231-warmup1'`), `static/workout-guide.css`, `static/index.html` (cache-busting `?v=20261231-tv2`), `static/exercises/` (5 new `band_*.webp` + 7 new/refreshed `warmup_*.webp`), `version.json`, `WHATS-NEW.md`, `README.md`.
+- **Preserved:** All existing Batch 4 progression matchers and `_fmt_rep_badge` helpers in `workout_guide.py` were kept intact.
+- **No schema changes or new dependencies:** Uses existing SQLite tables and browser-native Web Speech / `SpeechRecognition` APIs (zero cloud calls for TTS).
+
+---
+
 ## `2026.12.26.6` — Full-App Coach Integration (Meal Plan, Groceries, Workouts, Health Logging & Goals)
 
 ### Plain-English Highlights
