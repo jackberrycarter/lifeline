@@ -697,6 +697,7 @@
             <button class="wg-btn wg-btn-primary" id="wgTodayBtn">Today</button>
             <button class="wg-btn" id="wgNextBtn">Next Week →</button>
             <button class="wg-btn" id="wgCalBtn">Calendar View</button>
+            <button class="wg-btn wg-btn-go-bar" id="wgGoBtn" title="Launch TV Mode and run the entire workout hands-free">&#9654; GO</button>
             <button class="wg-btn wg-btn-tv" id="wgTvBtn" title="Big Screen / TV Mode for across-the-room workouts">&#128250; TV Mode</button>
           </div>
         </div>
@@ -732,6 +733,7 @@
     document.getElementById('wgTodayBtn').addEventListener('click', () => { wgSelectedDate = null; window.renderVisualGuide(null); });
     document.getElementById('wgNextBtn').addEventListener('click', () => wgWeekData && window.renderVisualGuide(wgWeekData.next_week));
     document.getElementById('wgCalBtn').addEventListener('click', () => { if (typeof switchNav === 'function') switchNav('workout'); });
+    document.getElementById('wgGoBtn').addEventListener('click', () => { openTvMode(0); setTimeout(() => { if (typeof window.tvStartGuidedNow === 'function') window.tvStartGuidedNow(); }, 250); });
     document.getElementById('wgTvBtn').addEventListener('click', () => openTvMode(0));
     document.getElementById('wgTimerToggle').addEventListener('click', wgToggleTimer);
     document.getElementById('wgTimerPlus').addEventListener('click', () => wgAddTimer(15));
@@ -924,6 +926,10 @@
             checks,
             timers: sub.timers || [],
             logged: Boolean(c.logged),
+            isLastSub: subIdx === c.substeps.length - 1,
+            rawActivity: c.raw_activity,
+            durationMin: c.duration_min,
+            plannedId: c.planned_id,
             date: day.date,
           });
           const subChecksHtml = checks.map((lbl, bIdx) => {
@@ -1358,7 +1364,7 @@
   };
 
   /* ============================================================
-   * BIG SCREEN / TV MODE (Steam Big Picture style for 50" TV)
+   * BIG SCREEN / TV MODE + FULL HANDS-FREE AUTO-RUN & AUTO-LOG
    * ============================================================ */
   let tvOpen = false;
   let tvIdx = 0;
@@ -1371,6 +1377,18 @@
   let tvTimerSec = 45;
   let tvTimerInitial = 45;
   let tvTimerRunning = false;
+
+  let tvGuideQueue = [];
+  let tvGuidePos = -1;
+  let tvGuideRunning = false;
+  let tvGuideHandle = null;
+  let tvGuideSecLeft = 0;
+  let tvGuidePhaseDur = 0;
+  let tvGuideAutoAdvance = true;
+  let tvGuideEverStarted = false;
+  let tvTransitionHandle = null;
+  let tvMicOn = false;
+  let tvRec = null;
 
   function tvSpeak(text) {
     if (!tvVoiceOn || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -1394,6 +1412,12 @@
     tvTimerRunning = false;
   }
 
+  function tvStopGuide() {
+    if (tvGuideHandle) { clearInterval(tvGuideHandle); tvGuideHandle = null; }
+    if (tvTransitionHandle) { clearTimeout(tvTransitionHandle); tvTransitionHandle = null; }
+    tvGuideRunning = false;
+  }
+
   function tvFormat(s) {
     const t = Math.max(0, Math.round(s));
     const m = Math.floor(t / 60);
@@ -1404,16 +1428,18 @@
   function tvUpdateTimerDom() {
     const d = document.getElementById('wgTvDigits');
     const b = document.getElementById('wgTvTimerToggle');
-    if (d) {
+    if (d && !tvGuideRunning && tvGuidePos < 0) {
       d.textContent = tvFormat(tvTimerSec);
       d.classList.toggle('warn', tvTimerRunning && tvTimerSec > 0 && tvTimerSec <= 5);
       d.classList.toggle('done', !tvTimerRunning && tvTimerSec === 0);
     }
-    if (b) b.textContent = tvTimerRunning ? 'Pause' : (tvTimerSec === 0 ? 'Restart' : 'Start Timer');
+    if (b) b.textContent = tvTimerRunning ? 'Pause' : (tvTimerSec === 0 ? 'Restart' : 'Timer');
   }
 
   function tvStartPreset(sec) {
     primeAudio();
+    tvStopGuide();
+    tvGuidePos = -1;
     tvStopTimer();
     tvTimerInitial = Math.max(5, Math.round(sec));
     tvTimerSec = tvTimerInitial;
@@ -1426,7 +1452,7 @@
       if (tvTimerSec === 0) {
         tvStopTimer();
         finishChime();
-        tvSpeak('Time is up. Great work.');
+        tvSpeak('Time is up.');
         tvUpdateTimerDom();
       }
     }, 1000);
@@ -1434,6 +1460,8 @@
 
   function tvToggleTimer() {
     primeAudio();
+    tvStopGuide();
+    tvGuidePos = -1;
     if (tvTimerRunning) {
       tvStopTimer();
       tvUpdateTimerDom();
@@ -1515,6 +1543,388 @@
     tvBoxHandle = setInterval(runTick, 100);
   }
 
+  function tvBuildExerciseQueue(item) {
+    const raw = (item.rawActivity || item.title || '').toLowerCase();
+    const badge = (item.badge || '').toLowerCase();
+    const q = [];
+
+    // 1. Post-workout Box Breathing
+    if (item.isMeditation) {
+      q.push({
+        kind: 'box',
+        label: 'BOX BREATHING (4-4-4-4)',
+        say: 'Starting box breathing. Inhale 4, hold 4, exhale 4, hold 4.',
+        sec: Math.max(60, Math.round((item.durationMin || 8) * 60)),
+      });
+      return q;
+    }
+
+    // 2. Substep items (Warm-Up 7 joints, Cooldown 8 stretches, Yoga 9 poses)
+    if (item.kind === 'sub') {
+      const checks = (item.checks && item.checks.length) ? item.checks : ['Done'];
+      const perSec = (item.timers && item.timers[0] && item.timers[0].sec) ? Math.max(5, Math.round(item.timers[0].sec)) : 20;
+      q.push({
+        kind: 'prep',
+        label: `GET READY • ${item.title.toUpperCase()}`,
+        say: `${item.title}. Ready?`,
+        sec: 4,
+      });
+      checks.forEach((chk, idx) => {
+        if (idx > 0) {
+          q.push({ kind: 'prep', label: `SWITCH • ${chk.toUpperCase()}`, say: `Switch to ${chk}.`, sec: 4 });
+        }
+        q.push({
+          kind: 'work',
+          label: `${item.title.toUpperCase()} • ${chk.toUpperCase()}`,
+          say: checks.length > 1 ? `${chk}. Go!` : 'Begin!',
+          sec: perSec,
+          subCheckIdx: idx,
+        });
+      });
+      return q;
+    }
+
+    // 3. Regular exercise cards
+    const nSets = (item.sets && item.sets.length) ? item.sets.length : 1;
+    const isSided = /\/\s*side|\/\s*arm|per side|per arm/.test(raw) || /\/\s*side|\/\s*arm/.test(badge);
+
+    let restSec = 60;
+    const rm = badge.match(/(\d+)\s*s\s*rest/);
+    if (rm) restSec = parseInt(rm[1], 10);
+    else if (item.timers) {
+      const rt = item.timers.find(t => /rest/i.test(t.label));
+      if (rt && rt.sec) restSec = rt.sec;
+    }
+
+    const holdMatch = raw.match(/(\d+)\s*s(?:ec|\b)/) || badge.match(/×\s*(\d+)\s*s/);
+    const repMatch = raw.match(/[x×]\s*(\d+)/i) || badge.match(/×\s*(\d+)/i);
+
+    if (nSets > 1 && holdMatch) {
+      const holdSec = Math.max(10, parseInt(holdMatch[1], 10));
+      for (let s = 1; s <= nSets; s++) {
+        q.push({
+          kind: 'prep',
+          label: `GET READY • SET ${s} OF ${nSets}`,
+          say: s === 1 ? `${item.title}. ${nSets} sets. Get ready!` : `Get ready for set ${s}.`,
+          sec: 5,
+          setIdx: s - 1,
+        });
+        if (isSided) {
+          q.push({ kind: 'work', label: `SET ${s}/${nSets} • LEFT SIDE`, say: `Set ${s}, left side. Go!`, sec: holdSec, setIdx: s - 1 });
+          q.push({ kind: 'prep', label: 'SWITCH SIDES', say: 'Switch sides.', sec: 5, setIdx: s - 1 });
+          q.push({ kind: 'work', label: `SET ${s}/${nSets} • RIGHT SIDE`, say: 'Right side. Go!', sec: holdSec, setIdx: s - 1, completeSet: true });
+        } else {
+          q.push({ kind: 'work', label: `SET ${s}/${nSets} • HOLD`, say: `Set ${s}. Go!`, sec: holdSec, setIdx: s - 1, completeSet: true });
+        }
+        if (s < nSets) {
+          q.push({ kind: 'rest', label: `REST • NEXT: SET ${s + 1}`, say: `Rest for ${restSec} seconds.`, sec: restSec });
+        }
+      }
+      return q;
+    }
+
+    if (nSets > 1 && repMatch) {
+      const reps = Math.max(1, parseInt(repMatch[1], 10));
+      const workSec = Math.min(75, Math.max(20, reps * 3));
+      for (let s = 1; s <= nSets; s++) {
+        q.push({
+          kind: 'prep',
+          label: `GET READY • SET ${s} OF ${nSets}`,
+          say: s === 1 ? `${item.title}. ${nSets} sets of ${reps}. Get ready!` : `Get ready for set ${s}.`,
+          sec: 5,
+          setIdx: s - 1,
+        });
+        if (isSided) {
+          q.push({ kind: 'work', label: `SET ${s}/${nSets} • LEFT (${reps} REPS)`, say: `Left side, ${reps} reps. Go!`, sec: workSec, setIdx: s - 1 });
+          q.push({ kind: 'prep', label: 'SWITCH SIDES', say: 'Switch sides.', sec: 5, setIdx: s - 1 });
+          q.push({ kind: 'work', label: `SET ${s}/${nSets} • RIGHT (${reps} REPS)`, say: `Right side, ${reps} reps. Go!`, sec: workSec, setIdx: s - 1, completeSet: true });
+        } else {
+          q.push({ kind: 'work', label: `SET ${s}/${nSets} • ${reps} REPS`, say: `Set ${s}, ${reps} reps. Go!`, sec: workSec, setIdx: s - 1, completeSet: true });
+        }
+        if (s < nSets) {
+          q.push({ kind: 'rest', label: `REST • NEXT: SET ${s + 1}`, say: `Set ${s} done. Rest for ${restSec} seconds.`, sec: restSec });
+        }
+      }
+      return q;
+    }
+
+    // Single timed block (PSVR2 cardio, treadmill, etc.)
+    const blockSec = Math.max(30, Math.round((item.durationMin || 5) * 60));
+    q.push({ kind: 'prep', label: 'GET READY', say: `${item.title}. Starting in 5 seconds.`, sec: 5 });
+    q.push({ kind: 'work', label: item.title.toUpperCase(), say: 'Begin!', sec: blockSec });
+    return q;
+  }
+
+  function tvGuideUpdateDom() {
+    const banner = document.getElementById('wgTvPhaseBanner');
+    const digits = document.getElementById('wgTvDigits');
+    const nextEl = document.getElementById('wgTvUpNext');
+    const btn = document.getElementById('wgTvGuideBtn');
+    const bar = document.getElementById('wgTvPhaseBar');
+    const step = tvGuideQueue[tvGuidePos];
+    if (!step) {
+      if (banner) { banner.textContent = 'HIT GO TO RUN HANDS-FREE'; banner.className = 'wg-tv-phase-banner'; }
+      if (nextEl) {
+        const nxtItem = wgLbItems[tvIdx + 1];
+        nextEl.textContent = nxtItem ? `Next exercise: ${nxtItem.title}` : 'Final step of today\'s workout';
+      }
+      if (btn) btn.textContent = '▶ GO';
+      if (bar) bar.style.width = '0%';
+      return;
+    }
+    if (banner) {
+      banner.textContent = step.label;
+      banner.className = `wg-tv-phase-banner kind-${step.kind}`;
+    }
+    if (digits) {
+      digits.textContent = tvFormat(tvGuideSecLeft);
+      digits.classList.toggle('warn', tvGuideRunning && tvGuideSecLeft > 0 && tvGuideSecLeft <= 5);
+      digits.classList.toggle('done', !tvGuideRunning && tvGuideSecLeft === 0);
+    }
+    if (bar && tvGuidePhaseDur > 0) {
+      const donePct = Math.min(100, Math.max(0, Math.round(((tvGuidePhaseDur - tvGuideSecLeft) / tvGuidePhaseDur) * 100)));
+      bar.style.width = `${donePct}%`;
+    }
+    if (nextEl) {
+      const nxt = tvGuideQueue[tvGuidePos + 1];
+      if (nxt) {
+        nextEl.textContent = `Up next: ${nxt.label} (${tvFormat(nxt.sec)})`;
+      } else {
+        const nxtItem = wgLbItems[tvIdx + 1];
+        nextEl.textContent = (tvGuideAutoAdvance && nxtItem)
+          ? `Up next: ${nxtItem.title} (auto-advance)`
+          : 'Last phase of today\'s workout';
+      }
+    }
+    if (btn) btn.textContent = tvGuideRunning ? '⏸ PAUSE' : '▶ GO';
+  }
+
+  async function tvAutoLogItem(item) {
+    if (!item || item.logged || !item.rawActivity) return;
+    if (item.kind === 'sub' && !item.isLastSub) return;
+    try {
+      await logCardToLifeline(item.date, item.rawActivity, item.durationMin, item.plannedId, false);
+      // Mark matching items logged locally so we never double-log
+      wgLbItems.forEach(x => {
+        if (x.cardNum === item.cardNum && x.date === item.date) x.logged = true;
+      });
+    } catch (_) {}
+  }
+
+  function tvAdvanceToNextExercise() {
+    if (!tvOpen) return;
+    const prevIdx = tvIdx;
+    const item = wgLbItems[prevIdx];
+    const nextIdx = prevIdx + 1;
+    const hasNext = nextIdx < wgLbItems.length;
+
+    // Auto-log completed exercise (or parent group on final substep) without waiting for user!
+    const doLog = item ? tvAutoLogItem(item) : Promise.resolve();
+
+    if (!tvGuideAutoAdvance || !hasNext) {
+      doLog.finally(() => {
+        tvSpeak(hasNext ? 'Exercise logged. Ready for the next one.' : 'Workout complete! Every exercise logged. Great job!');
+        tvGuidePos = -1;
+        tvGuideUpdateDom();
+        if (tvOpen) renderTvMode(false);
+      });
+      return;
+    }
+
+    const nextItem = wgLbItems[nextIdx];
+    const transitionSec = (item && item.kind === 'sub' && nextItem.kind === 'sub' && item.cardNum === nextItem.cardNum) ? 2 : 6;
+    tvGuideQueue = [{
+      kind: 'rest',
+      label: `DONE! NEXT: ${nextItem.title.toUpperCase()}`,
+      say: transitionSec <= 2 ? `Next: ${nextItem.title}.` : `Nice work! Next up: ${nextItem.title}.`,
+      sec: transitionSec,
+    }];
+    tvGuidePos = 0;
+    tvGuidePhaseDur = transitionSec;
+    tvGuideSecLeft = transitionSec;
+    tvGuideRunning = true;
+    tvSpeak(tvGuideQueue[0].say);
+    tvGuideUpdateDom();
+
+    tvGuideHandle = setInterval(() => {
+      tvGuideSecLeft = Math.max(0, tvGuideSecLeft - 1);
+      if (tvGuideSecLeft > 0 && tvGuideSecLeft <= 3) beep(660, 0.08, 0.16);
+      tvGuideUpdateDom();
+      if (tvGuideSecLeft <= 0) {
+        tvStopGuide();
+        doLog.finally(() => {
+          if (!tvOpen) return;
+          // Safely locate nextItem by cardNum+subIdx in case renderView() rebuilt wgLbItems
+          let target = nextIdx;
+          const found = wgLbItems.findIndex(x => x.cardNum === nextItem.cardNum && (x.subIdx === nextItem.subIdx) && x.date === nextItem.date);
+          if (found !== -1) target = found;
+          tvIdx = target;
+          tvGuidePos = -1;
+          tvGuideQueue = [];
+          renderTvMode(false);
+          tvStartGuided();
+        });
+      }
+    }, 1000);
+  }
+
+  function tvMarkCheckOrSet(item, step) {
+    if (!item || !step) return;
+    if (step.completeSet && typeof step.setIdx === 'number') {
+      const cur = getDayState(item.date);
+      cur[`set_${item.cardNum}_${step.setIdx}`] = true;
+      setDayState(item.date, cur);
+      const setBtn = document.querySelector(`[data-tv-set="${step.setIdx}"]`);
+      if (setBtn) {
+        setBtn.classList.add('done');
+        setBtn.innerHTML = `&#10003; ${wgEsc((item.sets && item.sets[step.setIdx]) || ('Set ' + (step.setIdx + 1)))}`;
+      }
+    }
+    if (typeof step.subCheckIdx === 'number') {
+      const cur = getDayState(item.date);
+      cur[`sub_${item.cardNum}_${item.subIdx}_${step.subCheckIdx}`] = true;
+      setDayState(item.date, cur);
+    }
+  }
+
+  function tvRunGuideStep(pos) {
+    const item = wgLbItems[tvIdx];
+    if (!item) return;
+    if (pos >= tvGuideQueue.length) {
+      tvStopGuide();
+      finishChime();
+      tvAdvanceToNextExercise();
+      return;
+    }
+    tvGuidePos = pos;
+    const step = tvGuideQueue[pos];
+    tvGuidePhaseDur = step.sec;
+    tvGuideSecLeft = step.sec;
+    tvGuideRunning = true;
+
+    if (step.kind === 'box') {
+      tvSpeak(step.say);
+      tvGuideUpdateDom();
+      if (!tvBoxHandle) tvToggleBox();
+      tvGuideHandle = setInterval(() => {
+        tvGuideSecLeft = Math.max(0, tvGuideSecLeft - 1);
+        tvGuideUpdateDom();
+        if (tvGuideSecLeft <= 0) {
+          tvStopGuide();
+          tvStopBox();
+          finishChime();
+          tvAutoLogItem(item);
+          tvSpeak('Box breathing complete. Workout logged! Great job today.');
+          tvGuidePos = -1;
+          tvGuideUpdateDom();
+        }
+      }, 1000);
+      return;
+    }
+
+    beep(step.kind === 'work' ? 780 : (step.kind === 'rest' ? 420 : 540), 0.12, 0.2);
+    tvSpeak(step.say);
+    tvGuideUpdateDom();
+
+    tvGuideHandle = setInterval(() => {
+      tvGuideSecLeft = Math.max(0, tvGuideSecLeft - 1);
+      if (tvGuideSecLeft > 0 && tvGuideSecLeft <= 3) beep(660, 0.09, 0.18);
+      tvGuideUpdateDom();
+      if (tvGuideSecLeft <= 0) {
+        tvStopGuide();
+        tvMarkCheckOrSet(item, step);
+        tvRunGuideStep(pos + 1);
+      }
+    }, 1000);
+  }
+
+  function tvStartGuided() {
+    primeAudio();
+    tvStopTimer();
+    const item = wgLbItems[tvIdx];
+    if (!item) return;
+    if (tvGuideRunning) {
+      tvStopGuide();
+      tvGuideUpdateDom();
+      return;
+    }
+    tvGuideEverStarted = true;
+    if (tvGuidePos >= 0 && tvGuidePos < tvGuideQueue.length && tvGuideSecLeft > 0) {
+      tvGuideRunning = true;
+      tvGuideUpdateDom();
+      const step = tvGuideQueue[tvGuidePos];
+      tvGuideHandle = setInterval(() => {
+        tvGuideSecLeft = Math.max(0, tvGuideSecLeft - 1);
+        if (tvGuideSecLeft > 0 && tvGuideSecLeft <= 3) beep(660, 0.09, 0.18);
+        tvGuideUpdateDom();
+        if (tvGuideSecLeft <= 0) {
+          tvStopGuide();
+          tvMarkCheckOrSet(item, step);
+          tvRunGuideStep(tvGuidePos + 1);
+        }
+      }, 1000);
+      return;
+    }
+    tvGuideQueue = tvBuildExerciseQueue(item);
+    tvRunGuideStep(0);
+  }
+
+  function tvSkipPhase() {
+    if (tvGuideQueue.length && tvGuidePos >= 0) {
+      tvStopGuide();
+      tvRunGuideStep(tvGuidePos + 1);
+    } else {
+      stepTvMode(1);
+    }
+  }
+
+  function tvStopMic() {
+    tvMicOn = false;
+    if (tvRec) { try { tvRec.onend = null; tvRec.stop(); } catch (_) {} tvRec = null; }
+  }
+
+  function tvToggleMic() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      tvSpeak('Voice commands are not supported in this browser.');
+      if (typeof toast === 'function') toast('Voice commands not supported in this browser');
+      return;
+    }
+    if (tvMicOn) {
+      tvStopMic();
+      renderTvMode(false);
+      return;
+    }
+    tvMicOn = true;
+    try {
+      tvRec = new SR();
+      tvRec.continuous = true;
+      tvRec.interimResults = false;
+      tvRec.lang = 'en-US';
+      tvRec.onresult = (ev) => {
+        const res = ev.results[ev.results.length - 1];
+        if (!res || !res[0]) return;
+        const txt = res[0].transcript.trim().toLowerCase();
+        if (!tvOpen) return;
+        if (/\b(pause|stop|hold on)\b/.test(txt)) { tvStopGuide(); tvStopBox(); tvStopTimer(); tvSpeak('Paused'); tvGuideUpdateDom(); tvUpdateTimerDom(); }
+        else if (/\b(start|go|begin|resume|continue)\b/.test(txt)) { tvStartGuided(); }
+        else if (/\b(skip|next phase)\b/.test(txt)) { tvSkipPhase(); }
+        else if (/\b(next|forward)\b/.test(txt)) { stepTvMode(1); }
+        else if (/\b(back|previous|prev)\b/.test(txt)) { stepTvMode(-1); }
+        else if (/\b(done|log|finished)\b/.test(txt)) {
+          const lb = document.getElementById('wgTvLogBtn');
+          if (lb) lb.click();
+        }
+        else if (/\b(restart|repeat)\b/.test(txt)) { tvStopGuide(); tvGuidePos = -1; tvStartGuided(); }
+      };
+      tvRec.onend = () => { if (tvMicOn && tvOpen) { try { tvRec.start(); } catch (_) {} } };
+      tvRec.start();
+    } catch (_) {
+      tvMicOn = false;
+    }
+    renderTvMode(false);
+  }
+
   function ensureTvOverlay() {
     let el = document.getElementById('wgTvOverlay');
     if (el) return el;
@@ -1532,16 +1942,9 @@
       if (e.key === 'Escape') { e.preventDefault(); closeTvMode(); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); stepTvMode(1); }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); stepTvMode(-1); }
-      else if (e.key === ' ') {
-        e.preventDefault();
-        const item = wgLbItems[tvIdx];
-        if (item && item.isMeditation) tvToggleBox();
-        else tvToggleTimer();
-      } else if (e.key.toLowerCase() === 'v') {
-        e.preventDefault();
-        tvVoiceOn = !tvVoiceOn;
-        renderTvMode(false);
-      } else if (e.key.toLowerCase() === 'b') {
+      else if (e.key === ' ') { e.preventDefault(); tvStartGuided(); }
+      else if (e.key.toLowerCase() === 'v') { e.preventDefault(); tvVoiceOn = !tvVoiceOn; renderTvMode(false); }
+      else if (e.key.toLowerCase() === 'b') {
         const item = wgLbItems[tvIdx];
         if (item && item.isMeditation) { e.preventDefault(); tvToggleBox(); }
       }
@@ -1551,13 +1954,15 @@
 
   function openTvMode(startIdx) {
     if (!Array.isArray(wgLbItems) || !wgLbItems.length) {
-      if (typeof showToast === 'function') showToast('Load a workout day first');
+      if (typeof toast === 'function') toast('Load a workout day first');
       return;
     }
     if (typeof closeLightbox === 'function') closeLightbox();
     const el = ensureTvOverlay();
     tvIdx = Math.max(0, Math.min(wgLbItems.length - 1, startIdx || 0));
     tvOpen = true;
+    tvGuidePos = -1;
+    tvGuideQueue = [];
     el.classList.add('open');
     document.body.style.overflow = 'hidden';
     if (el.requestFullscreen && !document.fullscreenElement) {
@@ -1600,7 +2005,7 @@
     const total = wgLbItems.length;
     const pct = Math.round(((tvIdx + 1) / Math.max(1, total)) * 100);
     const dayState = getDayState(item.date);
-    const firstTimer = (item.timers && item.timers[0]) ? item.timers[0] : { label: '45s Rest', sec: 45 };
+    const firstTimer = (item.timers && item.timers[0]) ? item.timers[0] : { label: '45s', sec: 45 };
     if (announce) {
       tvTimerInitial = firstTimer.sec || 45;
       tvTimerSec = tvTimerInitial;
@@ -1639,21 +2044,17 @@
       </div>
     ` : '';
 
-    const timersHtml = (item.timers || []).map((t, i) => `
-      <button class="wg-tv-pill" data-tv-timer="${i}">&#9201; ${wgEsc(t.label)}</button>
-    `).join('');
-
     stage.innerHTML = `
       <div class="wg-tv-topbar">
         <div class="wg-tv-meta">
-          <div class="wg-tv-kicker">STEP ${tvIdx + 1} OF ${total} &bull; ${wgEsc(item.theme || 'WORKOUT TV MODE')}</div>
+          <div class="wg-tv-kicker">STEP ${tvIdx + 1} OF ${total} &bull; ${wgEsc(item.groupTitle || 'WORKOUT TV MODE')}</div>
           <div class="wg-tv-progress"><div class="wg-tv-progress-fill" style="width:${pct}%"></div></div>
         </div>
         <div class="wg-tv-top-actions">
           <button id="wgTvMicBtn" class="wg-tv-btn ${tvMicOn ? 'wg-tv-btn-active' : ''}">${tvMicOn ? '&#127908; Mic On' : '&#127908; Mic Off'}</button>
           <button id="wgTvAutoBtn" class="wg-tv-btn ${tvGuideAutoAdvance ? 'wg-tv-btn-active' : ''}">${tvGuideAutoAdvance ? '&#9193; Auto-Next On' : '&#9193; Auto-Next Off'}</button>
           <button id="wgTvVoiceBtn" class="wg-tv-btn">${tvVoiceOn ? '&#128266; Voice On' : '&#128263; Voice Off'}</button>
-          <button id="wgTvCloseBtn" class="wg-tv-btn">&#10005; Exit TV Mode</button>
+          <button id="wgTvCloseBtn" class="wg-tv-btn">&#10005; Exit</button>
         </div>
       </div>
 
@@ -1665,24 +2066,29 @@
           ${cuesHtml ? `<ul class="wg-tv-cues">${cuesHtml}</ul>` : ''}
           ${setsHtml}
           <div class="wg-tv-timer-card">
-            <div id="wgTvDigits" class="wg-tv-digits">${tvFormat(tvTimerSec)}</div>
-            <div class="wg-tv-timer-btns">
-              <button id="wgTvTimerToggle" class="wg-tv-btn wg-tv-btn-primary">${tvTimerRunning ? 'Pause' : 'Start Timer'}</button>
-              <button id="wgTvTimerPlus" class="wg-tv-btn">+15s</button>
-              <button id="wgTvTimerReset" class="wg-tv-btn">Reset</button>
+            <div id="wgTvPhaseBanner" class="wg-tv-phase-banner">HIT GO TO RUN HANDS-FREE</div>
+            <div class="wg-tv-phase-track"><div id="wgTvPhaseBar" class="wg-tv-phase-bar"></div></div>
+            <div class="wg-tv-clock-row">
+              <div id="wgTvDigits" class="wg-tv-digits">${tvFormat(tvTimerSec)}</div>
+              <div id="wgTvUpNext" class="wg-tv-upnext"></div>
             </div>
-            ${timersHtml ? `<div class="wg-tv-pills">${timersHtml}</div>` : ''}
+            <div class="wg-tv-timer-btns">
+              <button id="wgTvGuideBtn" class="wg-tv-btn wg-tv-btn-go">&#9654; GO</button>
+              <button id="wgTvSkipBtn" class="wg-tv-btn">Skip Phase &rarr;</button>
+              <button id="wgTvTimerToggle" class="wg-tv-btn">Timer</button>
+              <button id="wgTvTimerPlus" class="wg-tv-btn">+15s</button>
+            </div>
           </div>
           <div class="wg-tv-nav-row">
-            <button id="wgTvPrevBtn" class="wg-tv-btn wg-tv-btn-lg">&larr; Prev</button>
-            <button id="wgTvLogBtn" class="wg-tv-btn wg-tv-btn-log wg-tv-btn-lg">${item.logged ? '&#10003; Logged' : '&#10003; Log Exercise'}</button>
-            <button id="wgTvNextBtn" class="wg-tv-btn wg-tv-btn-primary wg-tv-btn-lg">Next &rarr;</button>
+            <button id="wgTvPrevBtn" class="wg-tv-btn">&larr; Prev</button>
+            <button id="wgTvLogBtn" class="wg-tv-btn wg-tv-btn-log">${item.logged ? '&#10003; Logged' : '&#10003; Log Now'}</button>
+            <button id="wgTvNextBtn" class="wg-tv-btn">Next &rarr;</button>
           </div>
         </div>
       </div>
 
       <div class="wg-tv-keys">
-        &larr; / &rarr; Prev / Next &bull; Space Start/Pause ${item.isMeditation ? 'Box Breathing' : 'Timer'} &bull; V Toggle Voice &bull; Esc Exit TV Mode
+        Hit <strong>GO</strong> once to auto-run sets, rests, auto-log &amp; auto-advance &bull; Space Go/Pause &bull; &larr;/&rarr; Prev/Next &bull; V Voice &bull; Esc Exit
       </div>
     `;
 
@@ -1690,24 +2096,25 @@
     document.getElementById('wgTvVoiceBtn').addEventListener('click', () => { tvVoiceOn = !tvVoiceOn; renderTvMode(false); });
     document.getElementById('wgTvMicBtn').addEventListener('click', tvToggleMic);
     document.getElementById('wgTvAutoBtn').addEventListener('click', () => { tvGuideAutoAdvance = !tvGuideAutoAdvance; renderTvMode(false); });
+    document.getElementById('wgTvPrevBtn').addEventListener('click', () => stepTvMode(-1));
+    document.getElementById('wgTvNextBtn').addEventListener('click', () => stepTvMode(1));
+    document.getElementById('wgTvTimerToggle').addEventListener('click', tvToggleTimer);
+    document.getElementById('wgTvTimerPlus').addEventListener('click', () => {
+      if (tvGuideRunning || tvGuidePos >= 0) { tvGuideSecLeft += 15; tvGuideUpdateDom(); }
+      else { tvTimerSec += 15; tvUpdateTimerDom(); }
+    });
     const guideBtn = document.getElementById('wgTvGuideBtn');
     if (guideBtn) guideBtn.addEventListener('click', tvStartGuided);
     const skipBtn = document.getElementById('wgTvSkipBtn');
     if (skipBtn) skipBtn.addEventListener('click', tvSkipPhase);
-    tvGuideUpdateDom();
-    document.getElementById('wgTvPrevBtn').addEventListener('click', () => stepTvMode(-1));
-    document.getElementById('wgTvNextBtn').addEventListener('click', () => stepTvMode(1));
-    document.getElementById('wgTvTimerToggle').addEventListener('click', tvToggleTimer);
-    document.getElementById('wgTvTimerPlus').addEventListener('click', () => { tvTimerSec += 15; tvUpdateTimerDom(); });
     const boxBtn = document.getElementById('wgTvBoxBtn');
     if (boxBtn) boxBtn.addEventListener('click', tvToggleBox);
 
     const logBtn = document.getElementById('wgTvLogBtn');
     if (logBtn) {
       logBtn.addEventListener('click', async () => {
-        await logCardToLifeline(item.date, item.rawActivity, item.durationMin, item.plannedId, false);
+        await tvAutoLogItem(item);
         tvSpeak(`Logged ${item.title}`);
-        item.logged = true;
         renderTvMode(false);
       });
     }
@@ -1725,315 +2132,11 @@
       });
     });
 
-    stage.querySelectorAll('[data-tv-timer]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const t = item.timers[parseInt(btn.dataset.tvTimer, 10)];
-        if (t) tvStartPreset(t.sec);
-      });
-    });
-
     tvUpdateTimerDom();
-  }
-
-
-  /* ============================================================
-   * GUIDED AUTO-RUN ENGINE + HANDS-FREE VOICE COMMANDS (TV Mode)
-   * ============================================================ */
-  let tvGuideQueue = [];
-  let tvGuidePos = -1;
-  let tvGuideRunning = false;
-  let tvGuideHandle = null;
-  let tvGuideSecLeft = 0;
-  let tvGuidePhaseDur = 0;
-  let tvGuideAutoAdvance = true;
-  let tvMicOn = false;
-  let tvRec = null;
-
-  function tvBuildExerciseQueue(item) {
-    const raw = (item.rawActivity || item.title || '').toLowerCase();
-    const badge = (item.badge || '').toLowerCase();
-    const q = [];
-
-    if (item.isMeditation) {
-      q.push({ kind: 'box', label: 'BOX BREATHING (4-4-4-4)', say: 'Starting box breathing. Inhale 4, hold 4, exhale 4, hold 4.', sec: Math.max(60, Math.round((item.durationMin || 8) * 60)) });
-      return q;
-    }
-
-    const nSets = (item.sets && item.sets.length) ? item.sets.length : 1;
-    const isSided = /\/\s*side|\/\s*arm|per side|per arm/.test(raw) || /\/\s*side|\/\s*arm/.test(badge);
-
-    // Rest duration from badge or timer presets
-    let restSec = 60;
-    const rm = badge.match(/(\d+)\s*s\s*rest/);
-    if (rm) restSec = parseInt(rm[1], 10);
-    else if (item.timers) {
-      const rt = item.timers.find(t => /rest/i.test(t.label));
-      if (rt && rt.sec) restSec = rt.sec;
-    }
-
-    // Check timed hold (e.g. "3x50s/side", "3x55s")
-    const holdMatch = raw.match(/(\d+)\s*s(?:ec|\b)/) || badge.match(/×\s*(\d+)\s*s/);
-    // Check reps (e.g. "3x15", "3x12/side")
-    const repMatch = raw.match(/[x×]\s*(\d+)/i) || badge.match(/×\s*(\d+)/i);
-
-    if (nSets > 1 && holdMatch) {
-      const holdSec = Math.max(10, parseInt(holdMatch[1], 10));
-      for (let s = 1; s <= nSets; s++) {
-        q.push({
-          kind: 'prep',
-          label: `GET READY • SET ${s} OF ${nSets}`,
-          say: s === 1 ? `${item.title}. Get ready for set 1.` : `Get ready for set ${s}.`,
-          sec: 5,
-          setIdx: s - 1,
-        });
-        if (isSided) {
-          q.push({ kind: 'work', label: `SET ${s}/${nSets} • LEFT SIDE`, say: `Set ${s}, left side. Go!`, sec: holdSec, setIdx: s - 1 });
-          q.push({ kind: 'prep', label: 'SWITCH SIDES', say: 'Switch sides.', sec: 5, setIdx: s - 1 });
-          q.push({ kind: 'work', label: `SET ${s}/${nSets} • RIGHT SIDE`, say: 'Right side. Go!', sec: holdSec, setIdx: s - 1, completeSet: true });
-        } else {
-          q.push({ kind: 'work', label: `SET ${s}/${nSets} • HOLD`, say: `Set ${s}. Go!`, sec: holdSec, setIdx: s - 1, completeSet: true });
-        }
-        if (s < nSets) {
-          q.push({ kind: 'rest', label: `REST • NEXT: SET ${s + 1}`, say: `Rest for ${restSec} seconds.`, sec: restSec });
-        }
-      }
-      return q;
-    }
-
-    if (nSets > 1 && repMatch) {
-      const reps = Math.max(1, parseInt(repMatch[1], 10));
-      const workSec = Math.min(75, Math.max(20, reps * 3));
-      for (let s = 1; s <= nSets; s++) {
-        q.push({
-          kind: 'prep',
-          label: `GET READY • SET ${s} OF ${nSets}`,
-          say: s === 1 ? `${item.title}. ${nSets} sets of ${reps}. Get ready for set 1.` : `Get ready for set ${s}.`,
-          sec: 5,
-          setIdx: s - 1,
-        });
-        if (isSided) {
-          q.push({ kind: 'work', label: `SET ${s}/${nSets} • LEFT (${reps} REPS)`, say: `Left side, ${reps} reps. Go!`, sec: workSec, setIdx: s - 1 });
-          q.push({ kind: 'prep', label: 'SWITCH SIDES', say: 'Switch sides.', sec: 5, setIdx: s - 1 });
-          q.push({ kind: 'work', label: `SET ${s}/${nSets} • RIGHT (${reps} REPS)`, say: `Right side, ${reps} reps. Go!`, sec: workSec, setIdx: s - 1, completeSet: true });
-        } else {
-          q.push({ kind: 'work', label: `SET ${s}/${nSets} • ${reps} REPS`, say: `Set ${s}, ${reps} reps. Go!`, sec: workSec, setIdx: s - 1, completeSet: true });
-        }
-        if (s < nSets) {
-          q.push({ kind: 'rest', label: `REST • NEXT: SET ${s + 1}`, say: `Set ${s} done. Rest for ${restSec} seconds.`, sec: restSec });
-        }
-      }
-      return q;
-    }
-
-    // Single timed block (warmup, cardio, cooldown, yoga)
-    const blockSec = Math.max(30, Math.round((item.durationMin || 5) * 60));
-    q.push({ kind: 'prep', label: 'GET READY', say: `${item.title}. Starting in 5 seconds.`, sec: 5 });
-    q.push({ kind: 'work', label: item.title.toUpperCase(), say: 'Begin!', sec: blockSec });
-    return q;
-  }
-
-  function tvStopGuide() {
-    if (tvGuideHandle) { clearInterval(tvGuideHandle); tvGuideHandle = null; }
-    tvGuideRunning = false;
-  }
-
-  function tvGuideUpdateDom() {
-    const banner = document.getElementById('wgTvPhaseBanner');
-    const digits = document.getElementById('wgTvDigits');
-    const nextEl = document.getElementById('wgTvUpNext');
-    const btn = document.getElementById('wgTvGuideBtn');
-    const bar = document.getElementById('wgTvPhaseBar');
-    const step = tvGuideQueue[tvGuidePos];
-    if (!step) {
-      if (banner) { banner.textContent = 'READY TO START'; banner.className = 'wg-tv-phase-banner'; }
-      if (nextEl) nextEl.textContent = '';
-      if (btn) btn.textContent = '▶ Start Guided Sets';
-      if (bar) bar.style.width = '0%';
-      return;
-    }
-    if (banner) {
-      banner.textContent = step.label;
-      banner.className = `wg-tv-phase-banner kind-${step.kind}`;
-    }
-    if (digits) {
-      digits.textContent = tvFormat(tvGuideSecLeft);
-      digits.classList.toggle('warn', tvGuideRunning && tvGuideSecLeft > 0 && tvGuideSecLeft <= 5);
-      digits.classList.toggle('done', !tvGuideRunning && tvGuideSecLeft === 0);
-    }
-    if (bar && tvGuidePhaseDur > 0) {
-      const donePct = Math.min(100, Math.max(0, Math.round(((tvGuidePhaseDur - tvGuideSecLeft) / tvGuidePhaseDur) * 100)));
-      bar.style.width = `${donePct}%`;
-    }
-    if (nextEl) {
-      const nxt = tvGuideQueue[tvGuidePos + 1];
-      nextEl.textContent = nxt ? `Up next: ${nxt.label} (${tvFormat(nxt.sec)})` : (tvGuideAutoAdvance ? 'Up next: Auto-advance to next exercise' : 'Last phase of this exercise');
-    }
-    if (btn) btn.textContent = tvGuideRunning ? '⏸ Pause Guided' : '▶ Resume Guided';
-  }
-
-  function tvRunGuideStep(pos) {
-    const item = wgLbItems[tvIdx];
-    if (!item) return;
-    if (pos >= tvGuideQueue.length) {
-      tvStopGuide();
-      finishChime();
-      if (tvGuideAutoAdvance && tvIdx < wgLbItems.length - 1) {
-        tvSpeak(`Exercise complete! Moving to next exercise.`);
-        setTimeout(() => {
-          if (!tvOpen) return;
-          stepTvMode(1);
-          tvStartGuided();
-        }, 1800);
-      } else {
-        tvSpeak('Exercise complete! Great work.');
-        tvGuidePos = -1;
-        tvGuideUpdateDom();
-      }
-      return;
-    }
-    tvGuidePos = pos;
-    const step = tvGuideQueue[pos];
-    tvGuidePhaseDur = step.sec;
-    tvGuideSecLeft = step.sec;
-    tvGuideRunning = true;
-
-    if (step.kind === 'box') {
-      tvSpeak(step.say);
-      tvGuideUpdateDom();
-      if (!tvBoxHandle) tvToggleBox();
-      tvGuideHandle = setInterval(() => {
-        tvGuideSecLeft = Math.max(0, tvGuideSecLeft - 1);
-        tvGuideUpdateDom();
-        if (tvGuideSecLeft <= 0) {
-          tvStopGuide();
-          tvStopBox();
-          finishChime();
-          tvSpeak('Session complete. Nice work.');
-        }
-      }, 1000);
-      return;
-    }
-
-    beep(step.kind === 'work' ? 780 : (step.kind === 'rest' ? 420 : 540), 0.12, 0.2);
-    tvSpeak(step.say);
     tvGuideUpdateDom();
-
-    tvGuideHandle = setInterval(() => {
-      tvGuideSecLeft = Math.max(0, tvGuideSecLeft - 1);
-      if (tvGuideSecLeft > 0 && tvGuideSecLeft <= 3) beep(660, 0.09, 0.18);
-      tvGuideUpdateDom();
-      if (tvGuideSecLeft <= 0) {
-        tvStopGuide();
-        // Auto-check set pill when the set's last work block finishes
-        if (step.completeSet && typeof step.setIdx === 'number') {
-          const cur = getDayState(item.date);
-          cur[`set_${item.cardNum}_${step.setIdx}`] = true;
-          setDayState(item.date, cur);
-          renderView();
-          // Refresh set buttons without killing state
-          const setBtn = document.querySelector(`[data-tv-set="${step.setIdx}"]`);
-          if (setBtn) {
-            setBtn.classList.add('done');
-            setBtn.innerHTML = `&#10003; ${wgEsc(item.sets[step.setIdx] || ('Set ' + (step.setIdx + 1)))}`;
-          }
-        }
-        tvRunGuideStep(pos + 1);
-      }
-    }, 1000);
-  }
-
-  function tvStartGuided() {
-    primeAudio();
-    tvStopTimer();
-    const item = wgLbItems[tvIdx];
-    if (!item) return;
-    if (tvGuideRunning) {
-      tvStopGuide();
-      tvGuideUpdateDom();
-      return;
-    }
-    if (tvGuidePos >= 0 && tvGuidePos < tvGuideQueue.length && tvGuideSecLeft > 0) {
-      // Resume current phase
-      tvGuideRunning = true;
-      tvGuideUpdateDom();
-      const step = tvGuideQueue[tvGuidePos];
-      tvGuideHandle = setInterval(() => {
-        tvGuideSecLeft = Math.max(0, tvGuideSecLeft - 1);
-        if (tvGuideSecLeft > 0 && tvGuideSecLeft <= 3) beep(660, 0.09, 0.18);
-        tvGuideUpdateDom();
-        if (tvGuideSecLeft <= 0) {
-          tvStopGuide();
-          if (step.completeSet && typeof step.setIdx === 'number') {
-            const cur = getDayState(item.date);
-            cur[`set_${item.cardNum}_${step.setIdx}`] = true;
-            setDayState(item.date, cur);
-            renderView();
-          }
-          tvRunGuideStep(tvGuidePos + 1);
-        }
-      }, 1000);
-      return;
-    }
-    tvGuideQueue = tvBuildExerciseQueue(item);
-    tvRunGuideStep(0);
-  }
-
-  function tvSkipPhase() {
-    if (tvGuideQueue.length && tvGuidePos >= 0) {
-      tvStopGuide();
-      tvRunGuideStep(tvGuidePos + 1);
-    } else {
-      stepTvMode(1);
-    }
-  }
-
-  function tvStopMic() {
-    tvMicOn = false;
-    if (tvRec) { try { tvRec.onend = null; tvRec.stop(); } catch (_) {} tvRec = null; }
-  }
-
-  function tvToggleMic() {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      tvSpeak('Voice commands are not supported in this browser.');
-      if (typeof showToast === 'function') showToast('Voice commands not supported in this browser (try Chrome/Brave flag)');
-      return;
-    }
-    if (tvMicOn) {
-      tvStopMic();
-      renderTvMode(false);
-      return;
-    }
-    tvMicOn = true;
-    try {
-      tvRec = new SR();
-      tvRec.continuous = true;
-      tvRec.interimResults = false;
-      tvRec.lang = 'en-US';
-      tvRec.onresult = (ev) => {
-        const res = ev.results[ev.results.length - 1];
-        if (!res || !res[0]) return;
-        const txt = res[0].transcript.trim().toLowerCase();
-        if (!tvOpen) return;
-        if (/\b(pause|stop|hold on)\b/.test(txt)) { tvStopGuide(); tvStopBox(); tvStopTimer(); tvSpeak('Paused'); tvGuideUpdateDom(); tvUpdateTimerDom(); }
-        else if (/\b(start|go|begin|resume|continue)\b/.test(txt)) { tvStartGuided(); }
-        else if (/\b(skip|next phase)\b/.test(txt)) { tvSkipPhase(); }
-        else if (/\b(next|forward)\b/.test(txt)) { stepTvMode(1); }
-        else if (/\b(back|previous|prev)\b/.test(txt)) { stepTvMode(-1); }
-        else if (/\b(done|log|finished)\b/.test(txt)) {
-          const lb = document.getElementById('wgTvLogBtn');
-          if (lb) lb.click();
-        }
-        else if (/\b(restart|repeat)\b/.test(txt)) { tvStopGuide(); tvGuidePos = -1; tvStartGuided(); }
-      };
-      tvRec.onend = () => { if (tvMicOn && tvOpen) { try { tvRec.start(); } catch (_) {} } };
-      tvRec.start();
-    } catch (_) {
-      tvMicOn = false;
-    }
-    renderTvMode(false);
   }
 
   window.openWorkoutTvMode = openTvMode;
+  window.tvStartGuidedNow = tvStartGuided;
 
 })();

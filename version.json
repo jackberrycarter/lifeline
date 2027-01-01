@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.31.1",
-  "released": "2026-12-31",
-  "summary": "Added Big Screen / TV Mode with Guided Auto-Run sets, hands-free voice commands, and an animated Box Breathing (4-4-4-4) pacer; added 5 body-only long-loop resistance band exercises with custom HD illustrations; rebuilt Warm-Up (7 head-to-toe joint rotations with new motion-arrow art) and Cooldown (8 head-to-toe static holds)."
+  "version": "2027.01.01.1",
+  "released": "2027-01-01",
+  "summary": "Fixed TV Mode hands-free Guided Auto-Run: added one-click GO button, real substep timers for warm-up/cooldown/yoga (no longer 5 min per stretch), automatic exercise logging on completion, and safe auto-advance between exercises."
 }

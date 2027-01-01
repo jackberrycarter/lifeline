@@ -1066,3 +1066,25 @@
   font-weight: 700;
   color: rgba(255,255,255,0.72);
 }
+
+
+/* Big GO button */
+.wg-btn-go-bar {
+  background: linear-gradient(135deg, #10b981, #06b6d4) !important;
+  color: #042f2e !important;
+  border-color: transparent !important;
+  font-weight: 900 !important;
+  letter-spacing: 0.04em;
+  padding-inline: 18px !important;
+}
+.wg-tv-btn-go {
+  background: linear-gradient(135deg, #10b981, #06b6d4) !important;
+  color: #042f2e !important;
+  border-color: transparent !important;
+  font-size: clamp(1.35rem, 1.9vw, 2rem) !important;
+  font-weight: 900 !important;
+  letter-spacing: 0.06em;
+  padding: 16px 38px !important;
+  border-radius: 16px !important;
+  box-shadow: 0 0 32px rgba(16, 185, 129, 0.4);
+}
