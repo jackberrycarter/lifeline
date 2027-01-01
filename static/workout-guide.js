@@ -1584,6 +1584,33 @@
       return q;
     }
 
+    // 2b. Grouped pose cards (e.g. 9-pose Yoga where each card has groupMember: true and durationMin is the FULL 18m group)
+    if (item.groupMember && item.timers && item.timers.length && item.timers[0].sec) {
+      const holdSec = Math.max(10, Math.round(item.timers[0].sec));
+      const isSided = /\/\s*side|per side/i.test(badge) || /\/\s*side/i.test(item.timers[0].label || '');
+      const multM = badge.match(/[x×]\s*(\d+)/i);
+      const repsCount = multM ? Math.max(1, parseInt(multM[1], 10)) : 1;
+      for (let r = 1; r <= repsCount; r++) {
+        q.push({
+          kind: 'prep',
+          label: repsCount > 1 ? `GET READY • HOLD ${r} OF ${repsCount}` : `GET READY • ${item.title.toUpperCase()}`,
+          say: r === 1 ? `${item.title}. Ready?` : `Round ${r}. Ready?`,
+          sec: 4,
+        });
+        if (isSided) {
+          q.push({ kind: 'work', label: `${item.title.toUpperCase()} • LEFT SIDE`, say: 'Left side. Begin.', sec: holdSec });
+          q.push({ kind: 'prep', label: 'SWITCH SIDES', say: 'Switch sides.', sec: 5 });
+          q.push({ kind: 'work', label: `${item.title.toUpperCase()} • RIGHT SIDE`, say: 'Right side. Begin.', sec: holdSec });
+        } else {
+          q.push({ kind: 'work', label: `${item.title.toUpperCase()}${repsCount > 1 ? ` (${r}/${repsCount})` : ''}`, say: 'Begin.', sec: holdSec });
+        }
+        if (r < repsCount) {
+          q.push({ kind: 'rest', label: 'SHORT REST', say: 'Relax for 15 seconds.', sec: 15 });
+        }
+      }
+      return q;
+    }
+
     // 3. Regular exercise cards
     const nSets = (item.sets && item.sets.length) ? item.sets.length : 1;
     const isSided = /\/\s*side|\/\s*arm|per side|per arm/.test(raw) || /\/\s*side|\/\s*arm/.test(badge);
@@ -1702,11 +1729,15 @@
   async function tvAutoLogItem(item) {
     if (!item || item.logged || !item.rawActivity) return;
     if (item.kind === 'sub' && !item.isLastSub) return;
+    if (item.groupMember) {
+      const next = wgLbItems[tvIdx + 1];
+      if (next && next.groupMember && next.rawActivity === item.rawActivity && next.date === item.date) return;
+    }
     try {
       await logCardToLifeline(item.date, item.rawActivity, item.durationMin, item.plannedId, false);
       // Mark matching items logged locally so we never double-log
       wgLbItems.forEach(x => {
-        if (x.cardNum === item.cardNum && x.date === item.date) x.logged = true;
+        if ((x.cardNum === item.cardNum || (item.groupMember && x.groupMember && x.rawActivity === item.rawActivity)) && x.date === item.date) x.logged = true;
       });
     } catch (_) {}
   }
@@ -1723,7 +1754,7 @@
 
     if (!tvGuideAutoAdvance || !hasNext) {
       doLog.finally(() => {
-        tvSpeak(hasNext ? 'Exercise logged. Ready for the next one.' : 'Workout complete! Every exercise logged. Great job!');
+        tvSpeak(hasNext ? (item ? `Good job on ${item.title}. Logged and ready for the next one.` : 'Exercise logged. Ready for the next one.') : (item ? `Good job on ${item.title}. Workout complete and logged. Great job!` : 'Workout complete! Every exercise logged. Great job!'));
         tvGuidePos = -1;
         tvGuideUpdateDom();
         if (tvOpen) renderTvMode(false);
@@ -1736,7 +1767,7 @@
     tvGuideQueue = [{
       kind: 'rest',
       label: `DONE! NEXT: ${nextItem.title.toUpperCase()}`,
-      say: transitionSec <= 2 ? `Next: ${nextItem.title}.` : `Nice work! Next up: ${nextItem.title}.`,
+      say: item ? `Good job on ${item.title}. Up next: ${nextItem.title}.` : `Up next: ${nextItem.title}.`,
       sec: transitionSec,
     }];
     tvGuidePos = 0;
@@ -1988,12 +2019,16 @@
 
   function stepTvMode(delta) {
     if (!wgLbItems.length) return;
+    if (delta > 0 && tvIdx >= wgLbItems.length - 1) {
+      closeTvMode();
+      return;
+    }
     tvStopBox();
     tvStopTimer();
     tvStopGuide();
     tvGuidePos = -1;
     tvGuideQueue = [];
-    tvIdx = (tvIdx + delta + wgLbItems.length) % wgLbItems.length;
+    tvIdx = Math.max(0, Math.min(wgLbItems.length - 1, tvIdx + delta));
     renderTvMode(true);
   }
 
@@ -2019,6 +2054,14 @@
           <div class="wg-tv-edge wg-tv-edge-r"><span>HOLD 4s</span></div>
           <div class="wg-tv-edge wg-tv-edge-b"><span>EXHALE 4s</span></div>
           <div class="wg-tv-edge wg-tv-edge-l"><span>HOLD 4s</span></div>
+          <svg class="wg-tv-yinyang" viewBox="0 0 100 100" aria-hidden="true">
+            <circle cx="50" cy="50" r="49" fill="#ffffff" stroke="rgba(255,255,255,0.45)" stroke-width="1"/>
+            <path d="M50,1 A49,49 0 0,1 50,99 A24.5,24.5 0 0,1 50,50 A24.5,24.5 0 0,0 50,1 Z" fill="#0b0b10"/>
+            <circle cx="50" cy="25.5" r="24.5" fill="#ffffff"/>
+            <circle cx="50" cy="74.5" r="24.5" fill="#0b0b10"/>
+            <circle cx="50" cy="25.5" r="7.2" fill="#0b0b10"/>
+            <circle cx="50" cy="74.5" r="7.2" fill="#ffffff"/>
+          </svg>
           <div id="wgTvBoxDot" class="wg-tv-box-dot"></div>
           <div class="wg-tv-box-center">
             <div id="wgTvBoxPhase" class="wg-tv-box-phase">READY</div>
@@ -2082,7 +2125,7 @@
           <div class="wg-tv-nav-row">
             <button id="wgTvPrevBtn" class="wg-tv-btn">&larr; Prev</button>
             <button id="wgTvLogBtn" class="wg-tv-btn wg-tv-btn-log">${item.logged ? '&#10003; Logged' : '&#10003; Log Now'}</button>
-            <button id="wgTvNextBtn" class="wg-tv-btn">Next &rarr;</button>
+            <button id="wgTvNextBtn" class="wg-tv-btn ${tvIdx >= total - 1 ? 'wg-tv-btn-log' : ''}">${tvIdx >= total - 1 ? '&#10003; Finish &amp; Exit' : 'Next &rarr;'}</button>
           </div>
         </div>
       </div>

@@ -97,7 +97,7 @@
     <h1>Lifeline</h1>
     <p class="lead">Everything a $20/mo fitness app sells you, running on hardware you own — with a local AI coach that is never allowed to invent a number.</p>
     <div class="actions">
-      <a class="btn" href="https://github.com/jackberrycarter/lifeline">View Source on GitHub</a>
+      <a class="btn" href="https://github.com/ownlinelabs/lifeline">View Source on GitHub</a>
       <a class="btn ghost" href="https://hall.justin-and-dad.workers.dev/#room-lifeline-63989">Back to the 3D Hall Room</a>
     </div>
     <p class="hint">Click any screenshot below to view it full-screen. Use Left / Right arrow keys to flip between views, or Esc to close.</p>
@@ -163,6 +163,36 @@
           <p>Blood pressure trends with AHA staging, blood sugar and A1C with ADA ranges, medication logs, and a printable PDF doctor summary.</p>
         </div>
       </article>
+      <article class="card" onclick="openBox(6)" tabindex="0" role="button" aria-label="Open Visual Workout Guide &amp; Head-to-Toe Warm-Up fullscreen" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openBox(6)}">
+        <div class="thumb">
+          <img src="screenshots/07_visual_guide.png" alt="Visual Workout Guide &amp; Head-to-Toe Warm-Up" loading="lazy">
+          <span class="zoom-tag">Click for fullscreen</span>
+        </div>
+        <div class="meta">
+          <h2>Visual Workout Guide &amp; Head-to-Toe Warm-Up</h2>
+          <p>Custom HD exercise art synced to your weekly plan with a 7-joint head-to-toe warm-up, 8-stretch cooldown, one-click GO button, and TV Mode launcher.</p>
+        </div>
+      </article>
+      <article class="card" onclick="openBox(7)" tabindex="0" role="button" aria-label="Open Big Screen TV Mode &amp; Hands-Free Guided Auto-Run fullscreen" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openBox(7)}">
+        <div class="thumb">
+          <img src="screenshots/08_tv_mode_band.png" alt="Big Screen TV Mode &amp; Hands-Free Guided Auto-Run" loading="lazy">
+          <span class="zoom-tag">Click for fullscreen</span>
+        </div>
+        <div class="meta">
+          <h2>Big Screen TV Mode &amp; Hands-Free Guided Auto-Run</h2>
+          <p>Full-screen across-the-room layout built for a 50-inch TV: hit GO once to auto-run sets, left/right switches, rest timers, voice cues, auto-logging, and auto-advance.</p>
+        </div>
+      </article>
+      <article class="card" onclick="openBox(8)" tabindex="0" role="button" aria-label="Open Box Breathing (4-4-4-4) Yin-Yang Pacer fullscreen" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openBox(8)}">
+        <div class="thumb">
+          <img src="screenshots/09_tv_mode_box_breathing.png" alt="Box Breathing (4-4-4-4) Yin-Yang Pacer" loading="lazy">
+          <span class="zoom-tag">Click for fullscreen</span>
+        </div>
+        <div class="meta">
+          <h2>Box Breathing (4-4-4-4) Yin-Yang Pacer</h2>
+          <p>Animated post-workout breathing square with a softly rotating black-and-white Yin-Yang background, cycle counter, calm voice cues, and a Finish &amp; Exit button.</p>
+        </div>
+      </article>
     </section>
     <footer>
       Built by <a href="https://github.com/jackberrycarter">jackberrycarter</a> · Open source under MIT ·
@@ -191,7 +221,7 @@
   </div>
 
 <script>
-const ITEMS = [{"src": "screenshots/01_home.png", "title": "Home Dashboard & Weight/BMI Trend", "desc": "Daily calorie and water progress rings, active logging streak, quick-action tiles, and a dual-axis Weight & BMI trend chart."}, {"src": "screenshots/02_today.png", "title": "Today \u2014 Full Macros & Micronutrients", "desc": "Real USDA and Open Food Facts data for calories, protein, carbs, fat, sodium, potassium, calcium, iron, water, and per-meal budgets."}, {"src": "screenshots/06_coach.png", "title": "Local AI Nutrition Coach", "desc": "Runs an intake interview, discusses real logged meals, reads nutrition-label photos, and pops up confirmable one-tap logging cards."}, {"src": "screenshots/03_plan.png", "title": "Weekly Meal Planning Calendar", "desc": "Mon\u2013Sun meal grid with recipe generation and one-click push to your Home Assistant shopping list with automatic deduplication."}, {"src": "screenshots/04_workout.png", "title": "Weekly Workout Calendar", "desc": "Side-by-side tracked vs. planned workouts using your home equipment, with one-tap completion logging and built-in MET burn math."}, {"src": "screenshots/05_medical.png", "title": "Medical Info & Doctor Visit Summary", "desc": "Blood pressure trends with AHA staging, blood sugar and A1C with ADA ranges, medication logs, and a printable PDF doctor summary."}];
+const ITEMS = [{"src": "screenshots/01_home.png", "title": "Home Dashboard & Weight/BMI Trend", "desc": "Daily calorie and water progress rings, active logging streak, quick-action tiles, and a dual-axis Weight & BMI trend chart."}, {"src": "screenshots/02_today.png", "title": "Today \u2014 Full Macros & Micronutrients", "desc": "Real USDA and Open Food Facts data for calories, protein, carbs, fat, sodium, potassium, calcium, iron, water, and per-meal budgets."}, {"src": "screenshots/06_coach.png", "title": "Local AI Nutrition Coach", "desc": "Runs an intake interview, discusses real logged meals, reads nutrition-label photos, and pops up confirmable one-tap logging cards."}, {"src": "screenshots/03_plan.png", "title": "Weekly Meal Planning Calendar", "desc": "Mon\u2013Sun meal grid with recipe generation and one-click push to your Home Assistant shopping list with automatic deduplication."}, {"src": "screenshots/04_workout.png", "title": "Weekly Workout Calendar", "desc": "Side-by-side tracked vs. planned workouts using your home equipment, with one-tap completion logging and built-in MET burn math."}, {"src": "screenshots/05_medical.png", "title": "Medical Info & Doctor Visit Summary", "desc": "Blood pressure trends with AHA staging, blood sugar and A1C with ADA ranges, medication logs, and a printable PDF doctor summary."}, {"src": "screenshots/07_visual_guide.png", "title": "Visual Workout Guide & Head-to-Toe Warm-Up", "desc": "Custom HD exercise art synced to your weekly plan with a 7-joint head-to-toe warm-up, 8-stretch cooldown, one-click GO button, and TV Mode launcher."}, {"src": "screenshots/08_tv_mode_band.png", "title": "Big Screen TV Mode & Hands-Free Guided Auto-Run", "desc": "Full-screen across-the-room layout built for a 50-inch TV: hit GO once to auto-run sets, left/right switches, rest timers, voice cues, auto-logging, and auto-advance."}, {"src": "screenshots/09_tv_mode_box_breathing.png", "title": "Box Breathing (4-4-4-4) Yin-Yang Pacer", "desc": "Animated post-workout breathing square with a softly rotating black-and-white Yin-Yang background, cycle counter, calm voice cues, and a Finish & Exit button."}];
 let idx = 0;
 const lb = document.getElementById('lb');
 function show() {
