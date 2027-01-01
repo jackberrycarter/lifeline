@@ -1971,7 +1971,9 @@ async function renderHome(){
     ? `<span class="rdelta" style="color:${wDelta<=0?'var(--accent2)':'var(--danger)'}">${wDelta>0?'+':''}${wDelta.toFixed(1)}</span>`
     : '';
 
-  const loggedDays = new Set(weekSummary.map(r => r.date)).size;
+  const _w7 = new Date(today+'T00:00:00'); _w7.setDate(_w7.getDate() - 6);
+  const _w7Cut = `${_w7.getFullYear()}-${String(_w7.getMonth()+1).padStart(2,'0')}-${String(_w7.getDate()).padStart(2,'0')}`;
+  const loggedDays = new Set(weekSummary.filter(r => r.date >= _w7Cut && r.date <= today).map(r => r.date)).size;
   const streakNote = loggedDays === 7 ? '🔥 Perfect week — logged every day.'
     : loggedDays >= 5 ? `Nice consistency — ${loggedDays}/7 days logged this week.`
     : `${loggedDays}/7 days logged this week.`;
